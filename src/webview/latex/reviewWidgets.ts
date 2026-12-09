@@ -88,3 +88,41 @@ export class IncludeWidget extends WidgetType {
     return true
   }
 }
+
+/** Small author-coloured marker where a `\\comment` sits; its text is shown in the margin. */
+export class CommentAnchorWidget extends WidgetType {
+  constructor(
+    readonly author: string,
+    readonly slot: number,
+    readonly nodeFrom: number,
+    readonly active: boolean
+  ) {
+    super()
+  }
+
+  eq(other: CommentAnchorWidget): boolean {
+    return (
+      other.author === this.author &&
+      other.slot === this.slot &&
+      other.nodeFrom === this.nodeFrom &&
+      other.active === this.active
+    )
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const span = document.createElement('span')
+    span.className = `wx-rv-anchor wx-rv-a${this.slot}${this.active ? ' wx-rv-active' : ''}`
+    span.textContent = this.author || '✎'
+    span.title = 'Comment — see the margin'
+    span.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      view.dispatch({ selection: { anchor: this.nodeFrom } })
+      view.focus()
+    })
+    return span
+  }
+
+  ignoreEvent(): boolean {
+    return true
+  }
+}

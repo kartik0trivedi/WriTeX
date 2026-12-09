@@ -69,3 +69,47 @@ describe('review marks', () => {
     expect(isWrappable('\\begin{itemize}')).toBe(false)
   })
 })
+
+import {
+  commentTextRange,
+  editCommentChange,
+  escapeCommentText,
+  groupCommentThreads,
+  replyChange,
+  resolveThreadChanges,
+  unescapeCommentText,
+} from '../src/shared/review'
+
+describe('comment threads', () => {
+  const doc = String.raw`A \highlight[id=AB, comment={Is this right?}]{claim}\comment[id=KT]{Yes, see p.~3}
+\comment[id=AB]{Thanks} and later \comment[id=KT]{Separate note}.`
+  const marks = scanReviewMarks(doc)
+  const threads = groupCommentThreads(doc, marks)
+  const apply = (t: string, cs: Array<{ from: number; to: number; insert: string }>) =>
+    [...cs].sort((a, b) => b.from - a.from).reduce((s, c) => s.slice(0, c.from) + c.insert + s.slice(c.to), t)
+
+  it('groups replies under their anchor', () => {
+    expect(threads).toHaveLength(2)
+    expect(threads[0].replies.map((r) => r.comment)).toEqual(['Yes, see p.~3', 'Thanks'])
+    expect(threads[1].anchor.comment).toBe('Separate note')
+  })
+
+  it('finds and edits the comment text', () => {
+    const r = commentTextRange(doc, threads[0].anchor)!
+    expect(doc.slice(r.from, r.to)).toBe('Is this right?')
+    const out = apply(doc, [editCommentChange(doc, threads[0].anchor, 'Is 50% right?')!])
+    expect(out).toContain('comment={Is 50\\% right?}')
+  })
+
+  it('replies and resolves', () => {
+    const replied = apply(doc, [replyChange(threads[1], 'AB', 'Done')])
+    expect(replied).toContain('\\comment[id=KT]{Separate note}\\comment[id=AB]{Done}.')
+    const resolved = apply(doc, resolveThreadChanges(threads[0]))
+    expect(resolved).toBe('A claim and later \\comment[id=KT]{Separate note}.')
+  })
+
+  it('escapes and unescapes typed text', () => {
+    expect(escapeCommentText('a {b} & c\\d')).toBe('a \\{b\\} \\& c\\textbackslash{}d')
+    expect(unescapeCommentText(escapeCommentText('50% {x} & y\\z'))).toBe('50% {x} & y\\z')
+  })
+})

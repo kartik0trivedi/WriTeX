@@ -14,7 +14,9 @@ import {
 } from './latex/autocomplete'
 import { scanLayout } from '../shared/layout'
 import { isWrappable, scanReviewMarks } from '../shared/review'
+import { getReviewView, setMarkupViewEffect, type MarkupView } from './latex/reviewState'
 import { setIncludeOpener } from './latex/reviewWidgets'
+import { commentRail, editCommentAt, setRailHooks } from './ui/commentRail'
 import { getSuggestState, setSuggestEffect, suggestMode } from './latex/suggestMode'
 import { getMarkerState, setMarkerStateEffect } from './latex/layoutMarkers'
 import { latex } from './latex/parser'
@@ -34,6 +36,8 @@ import './styles/toolbar.css'
 
 interface VsCodeApi {
   postMessage(message: WebviewToHostMessage): void
+  getState(): unknown
+  setState(state: unknown): void
 }
 
 declare function acquireVsCodeApi(): VsCodeApi
@@ -105,30 +109,27 @@ function setSuggesting(on: boolean): boolean {
   return on
 }
 
-/** Adds a comment: highlights the selection with a note, or inserts a standalone \comment. */
+/** Adds a comment: highlights the selection with a note, or inserts a standalone \\comment. */
 function insertComment(view: EditorView): void {
   const { from, to } = view.state.selection.main
   const id = reviewAuthor.id
   const selected = view.state.sliceDoc(from, to)
-  let insert: string
-  let cursor: number
-  if (from !== to && isWrappable(selected)) {
-    const head = `\\highlight[id=${id}, comment={`
-    insert = `${head}}]{${selected}}`
-    cursor = from + head.length
-  } else {
-    const head = `\\comment[id=${id}]{`
-    insert = `${head}}`
-    cursor = (from === to ? from : to) + head.length
-  }
-  const at = from !== to && isWrappable(selected) ? { from, to } : { from: from === to ? from : to }
+  const wrap = from !== to && isWrappable(selected)
+  const rail = getReviewView(view.state).rail
+  const insert = wrap ? `\\highlight[id=${id}, comment={}]{${selected}}` : `\\comment[id=${id}]{}`
+  const at = wrap ? { from, to } : { from: from === to ? from : to }
+  // With the margin showing, the comment is typed in its card; otherwise inside the braces
+  const cursor = rail
+    ? at.from + insert.length
+    : at.from + (wrap ? `\\highlight[id=${id}, comment={`.length : `\\comment[id=${id}]{`.length)
   view.dispatch({
     changes: { ...at, insert },
     selection: { anchor: cursor },
     scrollIntoView: true,
     userEvent: 'input.writex.comment',
   })
-  view.focus()
+  if (rail) editCommentAt(at.from)
+  else view.focus()
   vscode.postMessage({ type: 'ensureReviewSetup' })
 }
 
@@ -230,6 +231,7 @@ function mountEditor(
       latexVisualDecorations(),
       latexAutocompleteExtension(),
       suggestMode(),
+      commentRail(),
       floatingToolbarExtension(),
       formattingKeymap,
       keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
@@ -309,6 +311,14 @@ function mountEditor(
   })
 
   editorView = new EditorView({ state, parent })
+  setRailHooks({
+    author: () => reviewAuthor,
+    ensureSetup: () => vscode.postMessage({ type: 'ensureReviewSetup' }),
+  })
+  const savedView = (vscode.getState() as { markup?: MarkupView } | undefined)?.markup
+  if (savedView && savedView !== 'all') {
+    editorView.dispatch({ effects: setMarkupViewEffect.of(savedView) })
+  }
   setCommentAction((view) => insertComment(view))
 
   const outlineEl = document.getElementById('writex-outline')
@@ -335,6 +345,13 @@ function mountEditor(
           if (editorView) insertComment(editorView)
         },
         onZoteroCite: () => vscode.postMessage({ type: 'insertCitation' }),
+        getMarkupView: () => (editorView ? getReviewView(editorView.state).markup : 'all'),
+        onMarkupView: (markup: MarkupView) => {
+          if (!editorView) return
+          editorView.dispatch({ effects: setMarkupViewEffect.of(markup) })
+          const prev = (vscode.getState() as Record<string, unknown> | undefined) ?? {}
+          vscode.setState({ ...prev, markup })
+        },
         onRunCommand: (command) => vscode.postMessage({ type: 'runCommand', command }),
         onPickImage: () => requestImagePick(),
       })

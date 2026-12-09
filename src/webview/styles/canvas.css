@@ -54,8 +54,14 @@ body[data-font='monospace'] {
 }
 
 .writex-page {
+  position: relative;
   width: 100%;
   max-width: var(--wx-page-max-width);
+}
+
+/* Room for the comment margin to the right of the page */
+.writex-shell.wx-rail-on {
+  padding-right: calc(28px + 260px + 28px);
 }
 
 #writex-editor .cm-editor {
@@ -647,4 +653,199 @@ body[data-font='monospace'] {
   color: var(--vscode-button-foreground, #fff);
   background: var(--vscode-button-background, #005fb8);
   cursor: pointer;
+}
+
+/* ------------------------------------------------------------------ */
+/* Comment margin (Word-style)                                         */
+
+/* Author colours: six slots, each distinct in lightness as well as hue */
+.wx-rv-a0 { --wx-author: #2f6fdb; }
+.wx-rv-a1 { --wx-author: #c25a12; }
+.wx-rv-a2 { --wx-author: #8a44c4; }
+.wx-rv-a3 { --wx-author: #1f8a5b; }
+.wx-rv-a4 { --wx-author: #c2337a; }
+.wx-rv-a5 { --wx-author: #0f7f8f; }
+
+.wx-rv-highlight[class*='wx-rv-a'] {
+  background: color-mix(in srgb, var(--wx-author) 16%, transparent);
+  border-bottom: 2px solid color-mix(in srgb, var(--wx-author) 45%, transparent);
+}
+
+.wx-rv-highlight.wx-rv-active {
+  background: color-mix(in srgb, var(--wx-author) 30%, transparent);
+  border-bottom-color: var(--wx-author);
+}
+
+.wx-rv-anchor {
+  display: inline-block;
+  margin: 0 2px;
+  padding: 0 5px;
+  border-radius: 8px 8px 8px 2px;
+  font-family: var(--wx-sans-font);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 15px;
+  vertical-align: 3px;
+  color: #ffffff;
+  background: var(--wx-author);
+  cursor: pointer;
+  opacity: 0.85;
+}
+
+.wx-rv-anchor.wx-rv-active {
+  opacity: 1;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--wx-author) 35%, transparent);
+}
+
+/* Simple markup: a bar in the left margin wherever something changed */
+#writex-editor .cm-line.wx-rv-changebar {
+  position: relative;
+}
+
+#writex-editor .cm-line.wx-rv-changebar::before {
+  content: '';
+  position: absolute;
+  left: -14px;
+  top: 3px;
+  bottom: 3px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--vscode-gitDecoration-modifiedResourceForeground, #895503);
+}
+
+.wx-comment-rail {
+  position: absolute;
+  top: 0;
+  left: calc(100% + 28px);
+  width: 260px;
+  font-family: var(--wx-sans-font);
+}
+
+.wx-card {
+  position: absolute;
+  left: 0;
+  right: 0;
+  box-sizing: border-box;
+  padding: 8px 10px 10px;
+  border-radius: 8px;
+  background: var(--vscode-editorWidget-background, var(--vscode-editor-background, #ffffff));
+  border: 1px solid var(--wx-border-subtle);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--vscode-editor-foreground, #3b3b3b);
+  cursor: pointer;
+  transition: top 0.12s ease;
+}
+
+.wx-card.active {
+  border-color: var(--wx-author);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+  cursor: default;
+  z-index: 1;
+}
+
+.wx-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+}
+
+.wx-avatar {
+  flex-shrink: 0;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #ffffff;
+  background: var(--wx-author);
+}
+
+.wx-card-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wx-card-resolve {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--wx-muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.wx-card-resolve:hover {
+  color: var(--vscode-testing-iconPassed, #388a34);
+  background: var(--wx-surface-subtle);
+}
+
+.wx-card-quote {
+  margin: 4px 0 2px;
+  padding-left: 8px;
+  border-left: 2px solid color-mix(in srgb, var(--wx-author) 50%, transparent);
+  color: var(--wx-muted);
+  font-size: 11.5px;
+  font-style: italic;
+}
+
+.wx-card-text {
+  margin-top: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: 4px;
+  outline: none;
+  cursor: text;
+}
+
+.wx-card-text.empty {
+  color: var(--wx-muted);
+  font-style: italic;
+}
+
+.wx-card-text[contenteditable='true'] {
+  padding: 4px 6px;
+  margin-left: -6px;
+  margin-right: -6px;
+  background: var(--vscode-input-background, #ffffff);
+  box-shadow: inset 0 0 0 1px var(--vscode-focusBorder, #005fb8);
+}
+
+.wx-card-reply {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--wx-border-subtle);
+}
+
+.wx-card-replybox textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 8px;
+  padding: 5px 7px;
+  resize: vertical;
+  font: inherit;
+  color: var(--vscode-input-foreground, inherit);
+  background: var(--vscode-input-background, #ffffff);
+  border: 1px solid var(--vscode-input-border, var(--wx-border-subtle));
+  border-radius: 4px;
+}
+
+.wx-card-replybox textarea:focus {
+  outline: 1px solid var(--vscode-focusBorder, #005fb8);
+  outline-offset: -1px;
 }

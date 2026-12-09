@@ -144,7 +144,7 @@ export function scanReviewMarks(text: string): ReviewMark[] {
       to,
       line,
       author: kv.id || undefined,
-      comment: kind === 'comment' ? body.text : kv.comment || undefined,
+      comment: kind === 'comment' ? body.text : 'comment' in kv ? kv.comment : undefined,
       body,
       old,
       options,
@@ -262,4 +262,111 @@ export function isWrappable(text: string): boolean {
 
 export function optionPrefix(author: string): string {
   return author ? `[id=${author}]` : ''
+}
+
+// ---------------------------------------------------------------------------
+// Comment threads (margin comments)
+
+export interface CommentThread {
+  /** `\highlight[comment=…]{…}` or `\comment{…}` that starts the thread. */
+  anchor: ReviewMark
+  /** `\comment{…}` marks written directly after the anchor (replies). */
+  replies: ReviewMark[]
+  from: number
+  to: number
+}
+
+const isNote = (m: ReviewMark) => m.kind === 'comment' || (m.kind === 'highlight' && m.comment !== undefined)
+
+/**
+ * Groups comments into threads. A `\comment` that follows another comment (or a
+ * commented `\highlight`) with only spaces or a single line break in between is a reply.
+ */
+export function groupCommentThreads(text: string, marks: ReviewMark[]): CommentThread[] {
+  const notes = marks.filter(isNote).sort((a, b) => a.from - b.from)
+  const threads: CommentThread[] = []
+  for (const mark of notes) {
+    const last = threads[threads.length - 1]
+    const gap = last ? text.slice(last.to, mark.from) : ''
+    if (last && mark.kind === 'comment' && mark.from >= last.to && /^[ \t]*\n?[ \t]*$/.test(gap)) {
+      last.replies.push(mark)
+      last.to = mark.to
+      continue
+    }
+    threads.push({ anchor: mark, replies: [], from: mark.from, to: mark.to })
+  }
+  return threads
+}
+
+/** Range of the editable comment text: the `\comment` body, or the `comment=` value of a highlight. */
+export function commentTextRange(
+  text: string,
+  mark: ReviewMark
+): { from: number; to: number; braced: boolean } | null {
+  if (mark.kind === 'comment') return { from: mark.body.from + 1, to: mark.body.to - 1, braced: true }
+  if (!mark.options) return null
+  const optStart = mark.options.from + 1
+  const optText = text.slice(optStart, mark.options.to - 1)
+  const key = /(^|[,\s])comment\s*=\s*/.exec(optText)
+  if (!key) return null
+  let i = key.index + key[0].length
+  if (optText[i] === '{') {
+    let depth = 0
+    for (let j = i; j < optText.length; j++) {
+      if (optText[j] === '\\') {
+        j += 1
+        continue
+      }
+      if (optText[j] === '{') depth += 1
+      else if (optText[j] === '}') {
+        depth -= 1
+        if (depth === 0) return { from: optStart + i + 1, to: optStart + j, braced: true }
+      }
+    }
+    return null
+  }
+  const end = optText.indexOf(',', i)
+  const stop = end === -1 ? optText.length : end
+  while (i < stop && optText[i] === ' ') i += 1
+  return { from: optStart + i, to: optStart + stop, braced: false }
+}
+
+/** Makes typed comment text safe inside `{…}`: escapes %, #, & and braces. */
+export function escapeCommentText(value: string): string {
+  return value
+    .replace(/\r?\n+/g, ' ')
+    .replace(/\\/g, '\\textbackslash{}')
+    .replace(/([%#&{}])/g, '\\$1')
+    .replace(/\\textbackslash\\\{\\\}/g, '\\textbackslash{}')
+    .trim()
+}
+
+/** Turns stored comment text back into what the user typed. */
+export function unescapeCommentText(value: string): string {
+  return value.replace(/\\textbackslash\{\}/g, '\\').replace(/\\([%#&{}])/g, '$1')
+}
+
+export function editCommentChange(text: string, mark: ReviewMark, value: string): TextChange | null {
+  const range = commentTextRange(text, mark)
+  if (!range) return null
+  const escaped = escapeCommentText(value)
+  return { from: range.from, to: range.to, insert: range.braced ? escaped : `{${escaped}}` }
+}
+
+/** Inserts a reply as a `\comment` right after the thread. */
+export function replyChange(thread: CommentThread, author: string, value: string): TextChange {
+  return { from: thread.to, to: thread.to, insert: `\\comment[id=${author}]{${escapeCommentText(value)}}` }
+}
+
+/** Resolving removes the comments but keeps highlighted text. */
+export function resolveThreadChanges(thread: CommentThread): TextChange[] {
+  const kept = thread.anchor.kind === 'highlight' ? thread.anchor.body.text : ''
+  return [{ from: thread.from, to: thread.to, insert: kept }]
+}
+
+/** Stable colour slot (0–5) for an author id. */
+export function authorSlot(id: string): number {
+  let h = 0
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0
+  return h % 6
 }

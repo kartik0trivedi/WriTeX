@@ -25,6 +25,8 @@ export interface TopToolbarCallbacks {
   onToggleSuggest: () => boolean
   onComment: () => void
   onZoteroCite: () => void
+  getMarkupView: () => 'all' | 'simple' | 'none'
+  onMarkupView: (markup: 'all' | 'simple' | 'none') => void
   onRunCommand: (command: 'toggleSource' | 'buildPdf' | 'viewPdf') => void
   onPickImage: () => Promise<string | undefined>
 }
@@ -619,6 +621,26 @@ export function mountTopToolbar(
     suggestBtn.classList.toggle('wx-active', Boolean(detail?.on))
   })
   const commentBtn = createIconButton(ICONS.comment, 'Add a comment (changes package)', () => callbacks.onComment())
+  const markupSelect = document.createElement('select')
+  markupSelect.className = 'wx-markup-select'
+  markupSelect.title = 'How suggestions and comments are shown'
+  markupSelect.setAttribute('aria-label', 'Markup view')
+  for (const [value, label] of [
+    ['all', 'All markup'],
+    ['simple', 'Simple markup'],
+    ['none', 'No markup'],
+  ] as const) {
+    const option = document.createElement('option')
+    option.value = value
+    option.textContent = label
+    markupSelect.append(option)
+  }
+  markupSelect.value = callbacks.getMarkupView()
+  markupSelect.addEventListener('change', () => {
+    callbacks.onMarkupView(markupSelect.value as 'all' | 'simple' | 'none')
+    view.focus()
+  })
+
   const zoteroBtn = createIconButton(ICONS.zotero, 'Insert citation from Zotero (Cmd/Ctrl+Alt+C)', () =>
     callbacks.onZoteroCite()
   )
@@ -671,6 +693,7 @@ export function mountTopToolbar(
     markersBtn,
     commentBtn,
     suggestBtn,
+    markupSelect,
     createSep(),
     createIconButton(ICONS.undo, 'Undo (Cmd/Ctrl+Z)', () => {
       undo(view)

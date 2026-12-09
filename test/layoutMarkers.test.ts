@@ -89,7 +89,8 @@ We \added[id=KT]{really} ran \deleted[id=AB]{two} studies \comment[id=KT]{Cite t
   }
 
   it('styles additions, deletions and highlights', () => {
-    expect(classes).toEqual(expect.arrayContaining(['wx-rv-added', 'wx-rv-deleted', 'wx-rv-highlight']))
+    const flat = classes.join(' ').split(' ')
+    expect(flat).toEqual(expect.arrayContaining(['wx-rv-added', 'wx-rv-deleted', 'wx-rv-highlight']))
   })
 
   it('shows comments as notes and includes as chips', () => {
@@ -129,5 +130,56 @@ ters}
       }
       iter.next()
     }
+  })
+})
+
+import { commentRailField, markupViewField, setCommentRailEffect, setMarkupViewEffect } from '../src/webview/latex/reviewState'
+
+describe('markup views and the comment margin', () => {
+  const doc = String.raw`\documentclass{article}
+\begin{document}
+We \added[id=KT]{really} ran \deleted[id=AB]{two} studies \comment[id=KT]{Cite this}\comment[id=AB]{Agreed}.
+\end{document}
+`
+  const base = EditorState.create({
+    doc,
+    selection: { anchor: 0 },
+    extensions: [latex(), markerStateField, styleRulePackField, latexDocIndexField, markupViewField, commentRailField],
+  })
+  const summary = (state: EditorState) => {
+    const set = buildInlineDecorations(state, [{ from: 0, to: doc.length }])
+    const out: string[] = []
+    const iter = set.iter()
+    while (iter.value) {
+      const spec = iter.value.spec as { class?: string; widget?: { constructor: { name: string } } }
+      if (spec.class) out.push(spec.class)
+      if (spec.widget) out.push(spec.widget.constructor.name)
+      if (!spec.class && !spec.widget && iter.to > iter.from) out.push(`hide:${doc.slice(iter.from, iter.to)}`)
+      iter.next()
+    }
+    return out
+  }
+
+  it('shows one anchor per thread when the margin is on', () => {
+    const s = base.update({ effects: setCommentRailEffect.of(true) }).state
+    const out = summary(s)
+    expect(out.filter((x) => x === 'CommentAnchorWidget')).toHaveLength(1)
+    expect(out).toContain('hide:\\comment[id=AB]{Agreed}')
+    expect(out).not.toContain('ReviewNoteWidget')
+  })
+
+  it('simple markup hides deletions and adds change bars', () => {
+    const s = base.update({ effects: setMarkupViewEffect.of('simple') }).state
+    const out = summary(s)
+    expect(out).toContain('hide:\\deleted[id=AB]{two}')
+    expect(out).toContain('wx-rv-changebar')
+    expect(out).not.toContain('wx-rv-added')
+  })
+
+  it('no markup hides comments entirely', () => {
+    const s = base.update({ effects: setMarkupViewEffect.of('none') }).state
+    const out = summary(s)
+    expect(out).not.toContain('ReviewNoteWidget')
+    expect(out).not.toContain('CommentAnchorWidget')
   })
 })

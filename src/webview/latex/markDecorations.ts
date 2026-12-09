@@ -8,12 +8,28 @@ import {
 } from '../../shared/styleRules'
 import { layoutCategoryOfCommand, type MarkerState } from '../../shared/layout'
 import { includePath } from '../../shared/project'
-import { REVIEW_COMMANDS, parseKeyVals } from '../../shared/review'
+import {
+  REVIEW_COMMANDS,
+  authorSlot,
+  groupCommentThreads,
+  parseKeyVals,
+  scanReviewMarks,
+} from '../../shared/review'
+import type { ReviewView } from './reviewState'
 import { LayoutMarkerWidget, markerLabel, markerVisible, spacingBandPx } from './layoutMarkers'
-import { IncludeWidget, ReviewNoteWidget } from './reviewWidgets'
+import { CommentAnchorWidget, IncludeWidget, ReviewNoteWidget } from './reviewWidgets'
 import type { CustomTextMacro, MacroArgRole } from './macroExtractor'
 import { readCommandArgs } from './parser'
 import { InlineTextWidget } from './widgets/dividerWidget'
+
+/** Like selectionIntersects, but a cursor sitting exactly on either edge does not count. */
+export function selectionTouches(selection: EditorSelection, from: number, to: number): boolean {
+  for (const range of selection.ranges) {
+    if (range.from < to && range.to > from) return true
+    if (range.empty && range.from > from && range.from < to) return true
+  }
+  return false
+}
 
 export function selectionIntersects(
   selection: EditorSelection,
@@ -139,10 +155,18 @@ export function collectInlineMarkAndHideDecorations(
   textMacros: Map<string, CustomTextMacro> = new Map(),
   styleRules: StyleRulePack = createEmptyRulePack(),
   markers: MarkerState = { enabled: false, hidden: [] },
-  fontSizePt = 10
+  fontSizePt = 10,
+  review: ReviewView = { markup: 'all', rail: false }
 ): Range<Decoration>[] {
   const ranges: Range<Decoration>[] = []
   const docText = state.doc.toString()
+  // \\comment marks that are replies inside a thread (rendered in the margin card, not inline)
+  const commentReplies = new Set<number>()
+  if (review.rail && docText.includes('\\comment')) {
+    for (const thread of groupCommentThreads(docText, scanReviewMarks(docText))) {
+      for (const reply of thread.replies) commentReplies.add(reply.from)
+    }
+  }
   const tree = syntaxTree(state)
   const selection = state.selection
 
@@ -273,7 +297,7 @@ export function collectInlineMarkAndHideDecorations(
           return
         }
 
-        // 1b. Review marks from the changes package (\added, \deleted, \replaced, \comment, \highlight)
+        // 1b. Review marks from the changes package (\\added, \\deleted, \\replaced, \\comment, \\highlight)
         const reviewKind = REVIEW_COMMANDS[cmd]
         if (reviewKind) {
           const needed = reviewKind === 'replaced' ? 2 : 1
@@ -282,14 +306,41 @@ export function collectInlineMarkAndHideDecorations(
           const opt = args.optionalArgs[0]
           const kv = opt ? parseKeyVals(docText.slice(opt.contentFrom, opt.contentTo)) : {}
           const author = kv.id ?? ''
+          const slot = authorSlot(author)
           const body = args.requiredArgs[0]
+          const old = reviewKind === 'replaced' ? args.requiredArgs[1] : undefined
+          const last = old ?? body
+          const multiLine = docText.slice(args.from, args.to).includes('\n')
+          // Syntax is revealed only when the cursor touches the command itself, not the text it wraps
+          const touchesSyntax =
+            selectionTouches(selection, args.from, body.contentFrom) ||
+            (old !== undefined && selectionTouches(selection, body.contentTo, old.contentFrom)) ||
+            selectionTouches(selection, last.contentTo, args.to)
           const inside = selectionIntersects(selection, args.from, args.to)
+          const active = review.rail && inside
           const authorAttr = { 'data-author': author, title: `${author || 'Unknown'} · ${reviewKind}` }
 
           if (reviewKind === 'comment') {
             const text = docText.slice(body.contentFrom, body.contentTo)
-            if (inside || docText.slice(args.from, args.to).includes('\n')) {
+            if (inside && !review.rail) {
               ranges.push(Decoration.mark({ class: 'wx-rv-raw' }).range(args.from, args.to))
+              return
+            }
+            if (multiLine) {
+              ranges.push(Decoration.mark({ class: 'wx-rv-raw' }).range(args.from, args.to))
+              return
+            }
+            if (review.rail || review.markup === 'none') {
+              // Text lives in the margin card; replies collapse into their thread
+              if (review.markup === 'none' || commentReplies.has(args.from)) {
+                ranges.push(Decoration.replace({}).range(args.from, args.to))
+              } else {
+                ranges.push(
+                  Decoration.replace({
+                    widget: new CommentAnchorWidget(author, slot, args.from, active),
+                  }).range(args.from, args.to)
+                )
+              }
             } else {
               ranges.push(
                 Decoration.replace({ widget: new ReviewNoteWidget(author, text, args.from) }).range(args.from, args.to)
@@ -298,29 +349,43 @@ export function collectInlineMarkAndHideDecorations(
             return
           }
 
-          const bodyClass =
-            reviewKind === 'deleted' ? 'wx-rv-deleted' : reviewKind === 'highlight' ? 'wx-rv-highlight' : 'wx-rv-added'
-          if (body.contentFrom < body.contentTo) {
-            ranges.push(
-              Decoration.mark({ class: bodyClass, attributes: authorAttr }).range(body.contentFrom, body.contentTo)
-            )
+          const showMarks = review.markup === 'all'
+          if (reviewKind === 'highlight') {
+            if (review.markup !== 'none' && body.contentFrom < body.contentTo) {
+              const cls = `wx-rv-highlight wx-rv-a${slot}${active ? ' wx-rv-active' : ''}`
+              ranges.push(Decoration.mark({ class: cls, attributes: authorAttr }).range(body.contentFrom, body.contentTo))
+            }
+          } else if (reviewKind === 'deleted') {
+            if (showMarks && body.contentFrom < body.contentTo) {
+              ranges.push(Decoration.mark({ class: 'wx-rv-deleted', attributes: authorAttr }).range(body.contentFrom, body.contentTo))
+            }
+          } else if (showMarks && body.contentFrom < body.contentTo) {
+            ranges.push(Decoration.mark({ class: 'wx-rv-added', attributes: authorAttr }).range(body.contentFrom, body.contentTo))
           }
-          const old = reviewKind === 'replaced' ? args.requiredArgs[1] : undefined
-          if (old && old.contentFrom < old.contentTo) {
-            ranges.push(
-              Decoration.mark({ class: 'wx-rv-deleted', attributes: authorAttr }).range(old.contentFrom, old.contentTo)
-            )
+          if (old && showMarks && old.contentFrom < old.contentTo) {
+            ranges.push(Decoration.mark({ class: 'wx-rv-deleted', attributes: authorAttr }).range(old.contentFrom, old.contentTo))
           }
-          if (!inside) {
+
+          if (touchesSyntax) return
+
+          // Simple / no markup: show the text as if the suggestion were accepted
+          if (!showMarks && reviewKind === 'deleted' && !multiLine && !inside) {
+            ranges.push(Decoration.replace({}).range(args.from, args.to))
+          } else if (!showMarks && old && !inside && !docText.slice(body.contentTo, args.to).includes('\n')) {
+            addHide(args.from, body.contentFrom)
+            ranges.push(Decoration.replace({}).range(body.contentTo, args.to))
+          } else {
             addHide(args.from, body.contentFrom)
             if (old) addHide(body.contentTo, old.contentFrom)
-            const last = old ?? body
             addHide(last.contentTo, args.to)
-            if (reviewKind === 'highlight' && kv.comment) {
-              ranges.push(
-                Decoration.widget({ widget: new ReviewNoteWidget(author, kv.comment, args.from), side: 1 }).range(args.to)
-              )
-            }
+          }
+          if (review.markup === 'simple' && reviewKind !== 'highlight') {
+            ranges.push(Decoration.line({ class: 'wx-rv-changebar' }).range(state.doc.lineAt(args.from).from))
+          }
+          if (reviewKind === 'highlight' && kv.comment && !review.rail && review.markup !== 'none') {
+            ranges.push(
+              Decoration.widget({ widget: new ReviewNoteWidget(author, kv.comment, args.from), side: 1 }).range(args.to)
+            )
           }
           return
         }

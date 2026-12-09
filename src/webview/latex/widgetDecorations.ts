@@ -51,6 +51,13 @@ import {
 import type { GrammarGap } from '../../shared/messages'
 import { findGrammarGaps } from './grammarGaps'
 import { getMarkerState, markerStateField, setMarkerStateEffect } from './layoutMarkers'
+import {
+  commentRailField,
+  getReviewView,
+  markupViewField,
+  setCommentRailEffect,
+  setMarkupViewEffect,
+} from './reviewState'
 import { ImageWidget } from './widgets/imageWidget'
 import { MathWidget } from './widgets/mathWidget'
 import { PreambleWidget } from './widgets/preambleWidget'
@@ -518,7 +525,8 @@ export function buildInlineDecorations(
     index.textMacros,
     styleRules,
     getMarkerState(state),
-    index.fontSizePt
+    index.fontSizePt,
+    getReviewView(state)
   )
   const tree = syntaxTree(state)
 
@@ -596,7 +604,13 @@ const inlineDecorationsPlugin = ViewPlugin.fromClass(
 
     update(update: ViewUpdate) {
       const rulesChanged = update.transactions.some((tr) =>
-        tr.effects.some((e) => e.is(setStyleRulesEffect) || e.is(setMarkerStateEffect))
+        tr.effects.some(
+          (e) =>
+            e.is(setStyleRulesEffect) ||
+            e.is(setMarkerStateEffect) ||
+            e.is(setMarkupViewEffect) ||
+            e.is(setCommentRailEffect)
+        )
       )
       if (update.docChanged || update.selectionSet || update.viewportChanged || rulesChanged) {
         this.decorations = buildInlineDecorations(update.state, update.view.visibleRanges)
@@ -612,6 +626,8 @@ export function latexVisualDecorations(): Extension {
   return [
     styleRulePackField,
     markerStateField,
+    markupViewField,
+    commentRailField,
     latexDocIndexField,
     blockDecorationsField,
     inlineDecorationsPlugin,
