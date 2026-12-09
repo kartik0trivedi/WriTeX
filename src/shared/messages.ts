@@ -1,0 +1,131 @@
+import type { LayoutScan, MarkerState } from './layout'
+import type { ReviewMark } from './review'
+import type { StyleRulePack } from './styleRules'
+
+export type FontFamilySetting = 'serif' | 'sans-serif' | 'monospace'
+
+export interface EditorSettings {
+  fontFamily: FontFamilySetting
+  pageMaxWidth: number
+  showLineNumbers: boolean
+  showToolbar: boolean
+  /** Author used for review marks (`changes` package id and display name). */
+  reviewAuthor: { id: string; name: string }
+}
+
+export interface TextChange {
+  from: number
+  to: number
+  insert: string
+}
+
+export interface SelectionRange {
+  anchor: number
+  head: number
+}
+
+export interface BibEntry {
+  key: string
+  entryType: string
+  title?: string
+  author?: string
+  year?: string
+  file: string
+}
+
+export interface LabelEntry {
+  key: string
+  file: string
+  line: number
+  context?: string
+}
+
+/** A body command the LaTeX → visual grammar does not understand. */
+export interface GrammarGap {
+  command: string
+  count: number
+  firstFrom: number
+  firstLine: number
+  /** Brace groups found after the first occurrence (a guess at its required args). */
+  requiredArgs: number
+}
+
+/** Layout + grammar snapshot the visual editor sends for the WriTeX sidebar. */
+export interface LayoutReport {
+  /** Increments on every document change; edits from the sidebar must match it. */
+  revision: number
+  scan: LayoutScan
+  gaps: GrammarGap[]
+  cursor: number
+  /** Review marks (`changes` package) in this file. */
+  review: ReviewMark[]
+  /** True while suggest mode (track changes) is on in this editor. */
+  suggesting: boolean
+}
+
+export type HostToWebviewMessage =
+  | {
+      type: 'init'
+      text: string
+      version: number
+      settings: EditorSettings
+      selection?: SelectionRange
+    }
+  | {
+      type: 'externalUpdate'
+      text: string
+      version: number
+    }
+  | {
+      type: 'settings'
+      settings: EditorSettings
+    }
+  | {
+      type: 'completions'
+      citations: BibEntry[]
+      labels: LabelEntry[]
+    }
+  | {
+      type: 'styleRules'
+      pack: StyleRulePack
+    }
+  | {
+      type: 'resourceResolved'
+      requestId: string
+      path: string
+      uri?: string
+      error?: string
+    }
+  | {
+      type: 'imageInserted'
+      requestId: string
+      relativePath?: string
+      error?: string
+    }
+  | {
+      type: 'imagePicked'
+      requestId: string
+      relativePath?: string
+    }
+  | { type: 'revealOffset'; from: number; to?: number }
+  | { type: 'applyChanges'; revision: number; changes: TextChange[]; select?: number }
+  | { type: 'layoutMarkers'; state: MarkerState }
+  | { type: 'requestLayoutReport' }
+  | { type: 'insertText'; text: string }
+  | { type: 'setSuggesting'; on: boolean }
+
+export type WebviewToHostMessage =
+  | { type: 'ready' }
+  | { type: 'edit'; version: number; changes: TextChange[] }
+  | { type: 'selection'; anchor: number; head: number }
+  | { type: 'requestCompletions' }
+  | { type: 'resolveResource'; requestId: string; path: string }
+  | { type: 'insertImage'; requestId: string; fileName: string; base64: string }
+  | { type: 'pickImage'; requestId: string }
+  | { type: 'openLink'; url: string }
+  | { type: 'runCommand'; command: 'toggleSource' | 'buildPdf' | 'viewPdf' }
+  | { type: 'layoutReport'; report: LayoutReport }
+  | { type: 'markersChanged'; state: MarkerState }
+  | { type: 'openInclude'; command: string; target: string }
+  | { type: 'ensureReviewSetup' }
+  | { type: 'insertCitation' }

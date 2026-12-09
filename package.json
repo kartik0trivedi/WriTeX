@@ -1,0 +1,258 @@
+{
+  "name": "writex",
+  "publisher": "writex",
+  "displayName": "WriTeX — Visual LaTeX Editor",
+  "description": "A clean, distraction-free visual LaTeX editor for VS Code combining instant live preview with lossless .tex editing.",
+  "icon": "media/icon.png",
+  "version": "0.3.0",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    }
+  },
+  "categories": [
+    "Other",
+    "Programming Languages"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onCustomEditor:writex.texEditor",
+    "onView:writex.sidebar"
+  ],
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "writex.texEditor",
+        "displayName": "WriTeX Visual Editor",
+        "selector": [
+          {
+            "filenamePattern": "*.tex"
+          }
+        ],
+        "priority": "option"
+      }
+    ],
+    "commands": [
+      {
+        "command": "writex.toggleEditor",
+        "title": "WriTeX: Toggle Visual / Source Editor",
+        "shortTitle": "Toggle WriTeX",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "writex.openVisual",
+        "title": "WriTeX: Open in Visual Editor"
+      },
+      {
+        "command": "writex.openSource",
+        "title": "WriTeX: Open in Source Editor"
+      },
+      {
+        "command": "writex.buildPdf",
+        "title": "WriTeX: Build PDF",
+        "shortTitle": "Build PDF",
+        "icon": "$(file-pdf)"
+      },
+      {
+        "command": "writex.viewPdf",
+        "title": "WriTeX: Preview PDF",
+        "shortTitle": "Preview PDF",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "writex.newDocument",
+        "title": "WriTeX: New Document from Template",
+        "icon": "$(new-file)"
+      },
+      {
+        "command": "writex.toggleLayoutMarkers",
+        "title": "WriTeX: Show / Hide Layout Markers",
+        "icon": "$(fold)"
+      },
+      {
+        "command": "writex.insertCitation",
+        "title": "WriTeX: Insert Citation from Zotero",
+        "icon": "$(quote)"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "writex.toggleEditor",
+        "key": "ctrl+alt+e",
+        "mac": "cmd+alt+e",
+        "when": "resourceExtname == .tex"
+      },
+      {
+        "command": "writex.buildPdf",
+        "key": "ctrl+alt+b",
+        "mac": "cmd+alt+b",
+        "when": "activeCustomEditorId == writex.texEditor"
+      },
+      {
+        "command": "writex.insertCitation",
+        "key": "ctrl+alt+c",
+        "mac": "cmd+alt+c",
+        "when": "activeCustomEditorId == writex.texEditor"
+      },
+      {
+        "command": "workbench.action.files.saveWithoutFormatting",
+        "key": "ctrl+s",
+        "mac": "cmd+s",
+        "when": "activeCustomEditorId == writex.texEditor && !config.writex.formatOnSave"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "writex.toggleEditor",
+          "when": "resourceExtname == .tex",
+          "group": "navigation@10"
+        },
+        {
+          "command": "writex.buildPdf",
+          "when": "activeCustomEditorId == writex.texEditor",
+          "group": "navigation@11"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "WriTeX",
+      "properties": {
+        "writex.fontFamily": {
+          "type": "string",
+          "default": "serif",
+          "enum": [
+            "serif",
+            "sans-serif",
+            "monospace"
+          ],
+          "description": "Document canvas font family."
+        },
+        "writex.pageMaxWidth": {
+          "type": "number",
+          "default": 780,
+          "minimum": 520,
+          "maximum": 1400,
+          "description": "Maximum width (px) of the centered writing column."
+        },
+        "writex.showLineNumbers": {
+          "type": "boolean",
+          "default": false,
+          "description": "Show line numbers in the visual editor."
+        },
+        "writex.showToolbar": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the pinned top editing toolbar in the visual editor."
+        },
+        "writex.assetsDirectory": {
+          "type": "string",
+          "default": "assets",
+          "description": "Workspace-relative folder for pasted or dropped images."
+        },
+        "writex.templatesDirectory": {
+          "type": "string",
+          "default": "",
+          "description": "Optional folder containing custom .tex starter templates (supports ~ or workspace-relative paths)."
+        },
+        "writex.pdfCompiler": {
+          "type": "string",
+          "default": "auto",
+          "enum": [
+            "auto",
+            "latexmk",
+            "pdflatex",
+            "xelatex",
+            "lualatex",
+            "tectonic",
+            "latex-workshop"
+          ],
+          "description": "How WriTeX builds PDFs. 'auto' hands building and viewing to LaTeX Workshop when it is installed (so the two never compile at the same time), otherwise uses the first of latexmk/pdflatex/xelatex/lualatex/tectonic it finds (including /Library/TeX/texbin)."
+        },
+        "writex.citeCommand": {
+          "type": "string",
+          "default": "auto",
+          "enum": [
+            "auto",
+            "cite",
+            "citep",
+            "citet",
+            "parencite",
+            "autocite",
+            "textcite"
+          ],
+          "description": "Command used when inserting citations from Zotero. 'auto' picks \\autocite with biblatex, \\citep with natbib, otherwise \\cite."
+        },
+        "writex.review.authorName": {
+          "type": "string",
+          "default": "",
+          "description": "Your name for comments and suggested edits (changes package). Defaults to your system user name."
+        },
+        "writex.review.authorId": {
+          "type": "string",
+          "default": "",
+          "description": "Short author id used in \\added[id=…] etc. Defaults to your initials."
+        },
+        "writex.formatOnSave": {
+          "type": "boolean",
+          "default": false,
+          "description": "Run your LaTeX formatter (editor.formatOnSave) when saving from the WriTeX visual editor. Off by default so a formatter never rewrites the page while you edit it visually."
+        }
+      }
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "writex",
+          "title": "WriTeX",
+          "icon": "media/writex.svg"
+        }
+      ]
+    },
+    "views": {
+      "writex": [
+        {
+          "type": "webview",
+          "id": "writex.sidebar",
+          "name": "Document",
+          "contextualTitle": "WriTeX"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "generate:parser": "node scripts/generate-parser.mjs",
+    "build": "npm run generate:parser && node scripts/build.mjs",
+    "watch": "npm run generate:parser && node scripts/build.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "pretest": "npm run generate:parser",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm test && npm run build",
+    "package": "npm run build && npx --yes @vscode/vsce package --no-dependencies --allow-missing-repository"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.8.1",
+    "@codemirror/language": "^6.11.0",
+    "@codemirror/search": "^6.5.10",
+    "@codemirror/state": "^6.5.2",
+    "@codemirror/view": "^6.36.5",
+    "@lezer/common": "^1.2.3",
+    "@lezer/highlight": "^1.2.1",
+    "@lezer/lr": "^1.4.2",
+    "katex": "^0.16.21"
+  },
+  "devDependencies": {
+    "@lezer/generator": "^1.7.3",
+    "@types/katex": "^0.16.7",
+    "@types/node": "^22.15.0",
+    "@types/vscode": "^1.95.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}

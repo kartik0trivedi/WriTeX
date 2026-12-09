@@ -1,0 +1,44 @@
+\documentclass[12pt]{article}
+\usepackage{amsmath, amssymb}
+\usepackage{graphicx}
+\usepackage{hyperref}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\norm}[1]{\left\|#1\right\|}
+\DeclareMathOperator*{\argmin}{arg\,min}
+
+\title{WriTeX Live Preview Demo}
+\author{WriTeX Author}
+
+\begin{document}
+\maketitle
+
+\section{Introduction}
+\label{sec:intro}
+
+Welcome to \textbf{WriTeX} — a distraction-free, \textit{lossless} visual LaTeX editor. Click anywhere inside formatted text, links like \href{https://katex.org}{KaTeX}, or inline math like $x \in \R^n$ and $\norm{x}_2 = 1$ to reveal the raw LaTeX source.
+
+\subsection{Equations and Custom Macros}
+\label{sec:math}
+
+Display math renders instantaneously with your preamble macros:
+\begin{equation}
+  \theta^* = \argmin_{\theta \in \R^d} \frac{1}{N} \sum_{i=1}^N \ell(f_\theta(x_i), y_i)
+  \label{eq:erm}
+\end{equation}
+
+\textbf{As shown in Equation} \eqref{eq:erm} and discussed in \cite{vaswani2017}, you can type \texttt{\textbackslash cite\{} or \texttt{\textbackslash eqref\{} to trigger workspace autocomplete.
+
+\begin{quote}
+  Simplicity is prerequisite for reliability. — Edsger W. Dijkstra
+\end{quote}
+
+\subsection{Lists and Shortcuts}
+\begin{itemize}
+  \item Select any text to reveal the floating formatting toolbar.
+  \item Press \texttt{Cmd+B} (bold), \texttt{Cmd+I} (italic), or \texttt{Cmd+M} (inline math).
+  \item Press \texttt{Cmd+Alt+E} or click the eye icon in the title bar to toggle raw source view.
+  \item Paste or drag an image into the canvas to insert an inline preview.
+\end{itemize}
+
+\end{document}

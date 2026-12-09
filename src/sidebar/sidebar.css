@@ -1,0 +1,675 @@
+:root {
+  --wx-cat-spacing: var(--vscode-charts-orange, #d18616);
+  --wx-cat-break: var(--vscode-charts-red, #e5534b);
+  --wx-cat-indent: var(--vscode-charts-blue, #3794ff);
+  --wx-cat-align: var(--vscode-terminal-ansiCyan, #11a8cd);
+  --wx-cat-size: var(--vscode-charts-green, #4fa34f);
+  --wx-cat-label: var(--vscode-charts-purple, #b180d7);
+  --wx-border: var(--vscode-sideBarSectionHeader-border, var(--vscode-panel-border, rgba(128, 128, 128, 0.25)));
+  --wx-hover: var(--vscode-list-hoverBackground, rgba(128, 128, 128, 0.12));
+  --wx-selected: var(--vscode-list-inactiveSelectionBackground, rgba(0, 95, 184, 0.15));
+  --wx-focus: var(--vscode-focusBorder, #005fb8);
+  --wx-muted: var(--vscode-descriptionForeground, #8b8b8b);
+  --wx-mono: var(--vscode-editor-font-family, ui-monospace, Menlo, monospace);
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size, 13px);
+  color: var(--vscode-sideBar-foreground, var(--vscode-foreground));
+}
+
+#writex-sidebar {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+button:focus-visible,
+select:focus-visible,
+input:focus-visible {
+  outline: 1px solid var(--wx-focus);
+  outline-offset: -1px;
+}
+
+/* Panes ------------------------------------------------------------------ */
+
+.wx-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex-shrink: 0;
+}
+
+.wx-pane-grow {
+  flex: 1 1 auto;
+}
+
+.wx-pane-edit {
+  max-height: 55%;
+}
+
+.wx-pane-header {
+  display: flex;
+  align-items: center;
+  height: 22px;
+  border-top: 1px solid var(--wx-border);
+  background: var(--vscode-sideBarSectionHeader-background, transparent);
+  padding-right: 8px;
+}
+
+.wx-pane:first-child .wx-pane-header {
+  border-top: none;
+}
+
+.wx-pane-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 100%;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: var(--vscode-sideBarSectionHeader-foreground, inherit);
+  text-align: left;
+}
+
+.wx-chevron {
+  display: inline-block;
+  width: 16px;
+  text-align: center;
+  font-size: 14px;
+  transition: transform 0.1s;
+}
+
+.wx-chevron.open {
+  transform: rotate(90deg);
+}
+
+.wx-header-extra {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.wx-scroll {
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.wx-pane-body {
+  padding: 4px 8px 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Rows ------------------------------------------------------------------- */
+
+.wx-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  padding: 0 4px;
+  border-radius: 3px;
+}
+
+.wx-row-indent {
+  padding-left: 28px;
+}
+
+.wx-subhead {
+  font-weight: 600;
+}
+
+.wx-row-btn {
+  border: 0;
+  background: transparent;
+  text-align: left;
+  width: 100%;
+}
+
+.wx-row-btn:hover,
+.wx-item:hover,
+.wx-section:hover {
+  background: var(--wx-hover);
+}
+
+.wx-row-btn.selected,
+.wx-item.selected {
+  background: var(--wx-selected);
+  box-shadow: inset 0 0 0 1px var(--wx-focus);
+}
+
+.wx-icon-cell {
+  width: 20px;
+  flex-shrink: 0;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--wx-muted);
+}
+
+.wx-grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.wx-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wx-dim {
+  color: var(--wx-muted);
+}
+
+.wx-num {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wx-mono {
+  font-family: var(--wx-mono);
+  font-size: 12px;
+}
+
+.wx-accent {
+  color: var(--vscode-textLink-foreground);
+  font-size: 12px;
+}
+
+.wx-warn {
+  color: var(--vscode-editorWarning-foreground, #bf8803);
+}
+
+.wx-pad {
+  padding: 8px 4px;
+}
+
+.wx-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--vscode-textLink-foreground);
+  text-align: left;
+}
+
+.wx-link:hover {
+  color: var(--vscode-textLink-activeForeground);
+  text-decoration: underline;
+}
+
+/* Category colours --------------------------------------------------------- */
+
+.wx-cat-spacing { --wx-cat: var(--wx-cat-spacing); }
+.wx-cat-break { --wx-cat: var(--wx-cat-break); }
+.wx-cat-indent { --wx-cat: var(--wx-cat-indent); }
+.wx-cat-align { --wx-cat: var(--wx-cat-align); }
+.wx-cat-size { --wx-cat: var(--wx-cat-size); }
+.wx-cat-label { --wx-cat: var(--wx-cat-label); }
+.wx-cat-neutral { --wx-cat: var(--wx-muted); }
+
+.wx-glyph {
+  flex-shrink: 0;
+  width: 20px;
+  height: 18px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--wx-cat);
+  background: color-mix(in srgb, var(--wx-cat) 16%, transparent);
+}
+
+.wx-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 0 6px;
+}
+
+.wx-chip {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--wx-border);
+  background: transparent;
+  color: var(--wx-muted);
+  text-decoration: line-through;
+}
+
+.wx-chip.on {
+  color: var(--wx-cat);
+  background: color-mix(in srgb, var(--wx-cat) 14%, transparent);
+  border-color: color-mix(in srgb, var(--wx-cat) 40%, transparent);
+  text-decoration: none;
+}
+
+/* Layout list -------------------------------------------------------------- */
+
+.wx-list,
+.wx-gaps {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.wx-section {
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-weight: 600;
+  font-size: 12px;
+  padding: 6px 4px 2px 8px;
+  border-radius: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wx-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 24px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  padding: 2px 6px;
+  text-align: left;
+}
+
+/* Edit pane ---------------------------------------------------------------- */
+
+.wx-edit {
+  gap: 10px;
+  padding-top: 8px;
+}
+
+.wx-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.wx-field > label,
+.wx-field-label {
+  color: var(--wx-muted);
+  font-size: 12px;
+}
+
+.wx-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.wx-seg > button,
+.wx-btn {
+  border: 1px solid var(--vscode-button-secondaryBackground, var(--wx-border));
+  background: var(--vscode-button-secondaryBackground, transparent);
+  color: var(--vscode-button-secondaryForeground, inherit);
+  border-radius: 3px;
+  padding: 2px 8px;
+  font-size: 12px;
+  min-height: 24px;
+}
+
+.wx-seg > button:hover,
+.wx-btn:hover {
+  background: var(--vscode-button-secondaryHoverBackground, var(--wx-hover));
+}
+
+.wx-seg > button.on {
+  background: var(--vscode-button-background);
+  border-color: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+}
+
+.wx-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.wx-btn {
+  width: 26px;
+  padding: 0;
+}
+
+.wx-input,
+.wx-select {
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  border: 1px solid var(--vscode-input-border, var(--wx-border));
+  border-radius: 2px;
+  padding: 3px 6px;
+  min-height: 24px;
+  box-sizing: border-box;
+  font: inherit;
+}
+
+.wx-select {
+  background: var(--vscode-dropdown-background, var(--vscode-input-background));
+  color: var(--vscode-dropdown-foreground, var(--vscode-input-foreground));
+  border-color: var(--vscode-dropdown-border, var(--wx-border));
+  max-width: 150px;
+}
+
+.wx-input.wx-mono {
+  width: 130px;
+}
+
+.wx-input.wx-amount {
+  width: 64px;
+  text-align: right;
+}
+
+.wx-source {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 3px;
+  font-family: var(--wx-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, 0.1));
+  color: var(--wx-cat, inherit);
+}
+
+.wx-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--wx-muted);
+}
+
+.wx-warn-box {
+  color: var(--vscode-editorWarning-foreground, #bf8803);
+  background: color-mix(in srgb, var(--vscode-editorWarning-foreground, #bf8803) 10%, transparent);
+  border-radius: 3px;
+  padding: 6px 8px;
+}
+
+.wx-actions {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.wx-primary {
+  border: 0;
+  border-radius: 2px;
+  padding: 5px 12px;
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+}
+
+.wx-primary:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+
+/* Switch ------------------------------------------------------------------- */
+
+.wx-switch {
+  flex-shrink: 0;
+  position: relative;
+  width: 30px;
+  height: 16px;
+  border-radius: 8px;
+  border: 0;
+  padding: 0;
+  background: var(--vscode-input-border, rgba(128, 128, 128, 0.45));
+}
+
+.wx-switch.on {
+  background: var(--vscode-button-background);
+}
+
+.wx-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 6px;
+  background: var(--vscode-button-foreground, #fff);
+  transition: left 0.1s;
+}
+
+.wx-switch.on .wx-knob {
+  left: 16px;
+}
+
+/* Empty state -------------------------------------------------------------- */
+
+.wx-empty {
+  padding: 16px 20px;
+  color: var(--wx-muted);
+  line-height: 1.5;
+}
+
+.wx-empty p {
+  margin: 0 0 12px;
+}
+
+.wx-nowrap {
+  white-space: nowrap;
+}
+
+.wx-right {
+  text-align: right;
+}
+
+/* Project tree --------------------------------------------------------------- */
+
+.wx-scroll-project {
+  max-height: 260px;
+}
+
+.wx-scroll-review {
+  max-height: 280px;
+}
+
+.wx-tree {
+  display: flex;
+  flex-direction: column;
+}
+
+.wx-file {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 22px;
+  border-radius: 3px;
+}
+
+.wx-file:hover,
+.wx-outline-row:hover {
+  background: var(--wx-hover);
+}
+
+.wx-file.current .wx-file-name {
+  font-weight: 700;
+  color: var(--vscode-textLink-foreground);
+}
+
+.wx-twisty,
+.wx-twisty-space {
+  width: 16px;
+  height: 18px;
+  flex-shrink: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.wx-file-name {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 0;
+  font-family: var(--wx-mono);
+  font-size: 12px;
+}
+
+.wx-outline-row {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  font-size: 12px;
+  min-height: 20px;
+  border-radius: 3px;
+  color: var(--wx-muted);
+}
+
+/* Citations ----------------------------------------------------------------- */
+
+.wx-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  flex-shrink: 0;
+  background: var(--wx-muted);
+}
+
+.wx-dot-ready {
+  background: var(--vscode-testing-iconPassed, #388a34);
+}
+
+.wx-dot-offline {
+  background: var(--vscode-errorForeground, #c42b1c);
+}
+
+.wx-btn-text {
+  border: 1px solid var(--vscode-button-secondaryBackground, var(--wx-border));
+  background: var(--vscode-button-secondaryBackground, transparent);
+  color: var(--vscode-button-secondaryForeground, inherit);
+  border-radius: 3px;
+  padding: 2px 8px;
+  font-size: 12px;
+  min-height: 22px;
+  white-space: nowrap;
+}
+
+.wx-btn-text:disabled,
+.wx-primary:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* Review -------------------------------------------------------------------- */
+
+.wx-review {
+  --wx-rv: var(--wx-muted);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 3px;
+}
+
+.wx-review:hover {
+  background: var(--wx-hover);
+}
+
+.wx-rv-added { --wx-rv: var(--vscode-gitDecoration-addedResourceForeground, #388a34); }
+.wx-rv-deleted { --wx-rv: var(--vscode-gitDecoration-deletedResourceForeground, #c42b1c); }
+.wx-rv-replaced { --wx-rv: var(--vscode-gitDecoration-modifiedResourceForeground, #895503); }
+.wx-rv-comment,
+.wx-rv-highlight { --wx-rv: var(--vscode-editorWarning-foreground, #bf8803); }
+
+.wx-review-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 3px 4px;
+  min-height: 24px;
+}
+
+.wx-review-glyph {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 12px;
+  color: var(--wx-rv);
+  background: color-mix(in srgb, var(--wx-rv) 16%, transparent);
+}
+
+.wx-author {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--wx-muted);
+}
+
+.wx-review-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.wx-icon-btn {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  font-size: 12px;
+  color: var(--wx-muted);
+}
+
+.wx-icon-btn:hover {
+  background: var(--wx-hover);
+  color: var(--vscode-foreground);
+}
+
+.wx-ok:hover {
+  color: var(--vscode-testing-iconPassed, #388a34);
+}
+
+.wx-no:hover {
+  color: var(--vscode-errorForeground, #c42b1c);
+}

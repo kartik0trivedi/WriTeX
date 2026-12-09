@@ -1,0 +1,700 @@
+import { redo, undo } from '@codemirror/commands'
+import type { EditorView } from '@codemirror/view'
+import {
+  type BeamerAspect,
+  type BeamerTheme,
+  type ColumnLayout,
+  type FontSize,
+  type FootnoteStyle,
+  type LineSpacing,
+  type MarginPreset,
+  type PageSetup,
+  type PaperSize,
+  applyPageSetup,
+  formatPageSetupSummary,
+  parsePageSetup,
+} from '../../shared/pageSetup'
+import { LATEX_TEMPLATES, wrapExistingContent } from '../../shared/templates'
+import { wrapSelection } from './floatingToolbar'
+import { createMathPaletteDropdown } from './mathPalette'
+
+export interface TopToolbarCallbacks {
+  onToggleOutline: () => boolean
+  onToggleMarkers: () => boolean
+  isMarkersEnabled: () => boolean
+  onToggleSuggest: () => boolean
+  onComment: () => void
+  onZoteroCite: () => void
+  onRunCommand: (command: 'toggleSource' | 'buildPdf' | 'viewPdf') => void
+  onPickImage: () => Promise<string | undefined>
+}
+
+export interface TopToolbarHandle {
+  openPageSetup: () => void
+}
+
+// Clean 16x16 monochrome SVG icons (VS Code Codicon / Vditor aesthetic)
+const ICONS = {
+  suggest:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 2.5l3 3L6 13H3v-3z"/><path d="M9 4l3 3"/></svg>',
+  comment:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>',
+  zotero:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 3.5h9L3.5 12.5h9"/></svg>',
+  markers:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v12M5.5 4.5 8 2l2.5 2.5M5.5 11.5 8 14l2.5-2.5"/></svg>',
+  outline:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2.5 3.5h11M2.5 8h8M2.5 12.5h10"/></svg>',
+  pageSetup:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 2h6.5L13 5v9H3.5z"/><path d="M10 2v3h3M5.5 7.5h5M5.5 10h3.5"/></svg>',
+  heading:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 3v10M10.5 3v10M3.5 8h7M12.5 7l1.5 2 1.5-2"/></svg>',
+  bold:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 3h4a2.5 2.5 0 0 1 0 5h-4V3zm0 5h4.5a2.5 2.5 0 0 1 0 5H4.5V8z"/></svg>',
+  italic:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6.5 3h5M4.5 13h5M9.5 3l-3 10"/></svg>',
+  underline:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.5 3v4.5a3.5 3.5 0 0 0 7 0V3M3.5 13.5h9"/></svg>',
+  code:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5"/></svg>',
+  inlineMath:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 3.5h-7L9 8l-4.5 4.5h7"/></svg>',
+  displayMath:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M10 5.5H6l2.5 2.5L6 10.5h4"/></svg>',
+  bulletList:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="3" cy="4" r="1" fill="currentColor" stroke="none"/><circle cx="3" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="3" cy="12" r="1" fill="currentColor" stroke="none"/><path d="M6 4h7.5M6 8h7.5M6 12h7.5"/></svg>',
+  orderedList:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2.5 3.5h1v2.5M2.5 6h1.5M2.5 10.5h1.5l-1.5 2h1.5M6.5 4.5h7M6.5 8.5h7M6.5 12h7"/></svg>',
+  quote:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 3.5v9M6.5 5.5h6.5M6.5 8.5h5M6.5 11.5h6"/></svg>',
+  table:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 6.5h12M2 9.8h12M6 3v10M10 3v10"/></svg>',
+  cite:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3.5h8.5a1.5 1.5 0 0 1 1.5 1.5v7.5H4.5A1.5 1.5 0 0 1 3 11V3.5z"/><path d="M5.5 6.5h5M5.5 9h3.5"/></svg>',
+  ref:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 3v10M10.5 3v10M3 6h10M3 10h10"/></svg>',
+  link:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M6.5 9.5a2.8 2.8 0 0 0 4 0l2-2a2.8 2.8 0 0 0-4-4l-1 1"/><path d="M9.5 6.5a2.8 2.8 0 0 0-4 0l-2 2a2.8 2.8 0 0 0 4 4l1-1"/></svg>',
+  image:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="5.5" cy="6.2" r="1" fill="currentColor" stroke="none"/><path d="M2.5 11.5 6 8l2.5 2.5 2-2 3 3"/></svg>',
+  undo:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5 2.5 7 5 9.5"/><path d="M3 7h6.5a3.5 3.5 0 1 1 0 7H7"/></svg>',
+  redo:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4.5 13.5 7 11 9.5"/><path d="M13 7H6.5a3.5 3.5 0 1 0 0 7H9"/></svg>',
+  pdf:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M4 2.5h5.5L13 6v7.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z"/><path d="M9.5 2.5V6H13M5.5 9.5h5M5.5 12h3.5"/></svg>',
+  source:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5 2 8l3 3M11 5l3 3-3 3M9 3.5 7 12.5"/></svg>',
+}
+
+function insertBlock(view: EditorView, before: string, after: string): void {
+  const { from, to } = view.state.selection.main
+  const selected = view.state.sliceDoc(from, to)
+  const needsLeadingNewline = from > 0 && view.state.sliceDoc(from - 1, from) !== '\n'
+  const prefix = (needsLeadingNewline ? '\n' : '') + before
+  const insert = `${prefix}${selected}${after}`
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: {
+      anchor: from + prefix.length,
+      head: from + prefix.length + selected.length,
+    },
+    scrollIntoView: true,
+  })
+  view.focus()
+}
+
+function createIconButton(
+  svg: string,
+  title: string,
+  onClick: (btn: HTMLButtonElement) => void,
+  extraLabel?: string
+): HTMLButtonElement {
+  const btn = document.createElement('button')
+  btn.type = 'button'
+  btn.className = extraLabel
+    ? 'wx-tb-btn wx-topbar-btn wx-topbar-labeled'
+    : 'wx-tb-btn wx-topbar-btn'
+  btn.title = title
+  btn.setAttribute('aria-label', title)
+  btn.innerHTML = extraLabel
+    ? `<span class="wx-icon">${svg}</span><span class="wx-btn-text">${extraLabel}</span>`
+    : `<span class="wx-icon">${svg}</span>`
+
+  btn.addEventListener('mousedown', (event) => {
+    event.preventDefault()
+    onClick(btn)
+  })
+  return btn
+}
+
+function createSep(): HTMLSpanElement {
+  const sep = document.createElement('span')
+  sep.className = 'wx-tb-sep'
+  return sep
+}
+
+function createSelectRow<T extends string>(
+  labelText: string,
+  options: Array<{ value: T; label: string }>,
+  onChange: (value: T) => void
+): { row: HTMLDivElement; select: HTMLSelectElement } {
+  const row = document.createElement('div')
+  row.className = 'wx-form-row'
+
+  const label = document.createElement('label')
+  label.className = 'wx-form-label'
+  label.textContent = labelText
+
+  const select = document.createElement('select')
+  select.className = 'wx-select'
+  for (const opt of options) {
+    const el = document.createElement('option')
+    el.value = opt.value
+    el.textContent = opt.label
+    select.appendChild(el)
+  }
+  select.addEventListener('change', () => onChange(select.value as T))
+
+  row.append(label, select)
+  return { row, select }
+}
+
+function createPageSetupDropdown(
+  view: EditorView,
+  closeAll: (except?: HTMLElement) => void
+): { element: HTMLElement; open: () => void } {
+  const wrap = document.createElement('div')
+  wrap.className = 'wx-dropdown'
+
+  const menu = document.createElement('div')
+  menu.className = 'wx-dropdown-menu wx-popover'
+
+  const title = document.createElement('div')
+  title.className = 'wx-popover-title'
+  title.textContent = 'Page Setup'
+
+  let currentSetup: PageSetup = parsePageSetup(view.state.doc.toString())
+
+  const commitSetup = (patch: Partial<PageSetup>) => {
+    currentSetup = { ...currentSetup, ...patch }
+    const docText = view.state.doc.toString()
+    const nextText = applyPageSetup(docText, currentSetup)
+    if (nextText !== docText) {
+      // Only replace up to \begin{document} so body selection stays intact
+      const beginOld = docText.indexOf('\\begin{document}')
+      const beginNew = nextText.indexOf('\\begin{document}')
+      if (beginOld >= 0 && beginNew >= 0) {
+        view.dispatch({
+          changes: { from: 0, to: beginOld, insert: nextText.slice(0, beginNew) },
+        })
+      } else {
+        view.dispatch({
+          changes: { from: 0, to: docText.length, insert: nextText },
+        })
+      }
+    }
+    trigger.title = `Page Setup (${formatPageSetupSummary(currentSetup)})`
+  }
+
+  const paperRow = createSelectRow<PaperSize>(
+    'Paper Size',
+    [
+      { value: 'letterpaper', label: 'US Letter (8.5 × 11 in)' },
+      { value: 'a4paper', label: 'A4 (210 × 297 mm)' },
+      { value: 'a5paper', label: 'A5 (148 × 210 mm)' },
+      { value: 'legalpaper', label: 'Legal (8.5 × 14 in)' },
+    ],
+    (paperSize) => commitSetup({ paperSize })
+  )
+
+  const fontRow = createSelectRow<FontSize>(
+    'Font Size',
+    [
+      { value: '10pt', label: '10 pt' },
+      { value: '11pt', label: '11 pt' },
+      { value: '12pt', label: '12 pt' },
+    ],
+    (fontSize) => commitSetup({ fontSize })
+  )
+
+  const marginRow = createSelectRow<MarginPreset>(
+    'Margins',
+    [
+      { value: 'default', label: 'LaTeX Default' },
+      { value: 'normal', label: 'Normal (1 in)' },
+      { value: 'narrow', label: 'Narrow (0.5 in)' },
+      { value: 'wide', label: 'Wide (1.5 in)' },
+    ],
+    (margins) => commitSetup({ margins })
+  )
+
+  const columnRow = createSelectRow<ColumnLayout>(
+    'Columns',
+    [
+      { value: 'onecolumn', label: '1 Column' },
+      { value: 'twocolumn', label: '2 Columns' },
+    ],
+    (columns) => commitSetup({ columns })
+  )
+
+  const spacingRow = createSelectRow<LineSpacing>(
+    'Line Spacing',
+    [
+      { value: 'single', label: 'Single (1.0)' },
+      { value: '1.15', label: '1.15' },
+      { value: '1.5', label: '1.5' },
+      { value: 'double', label: 'Double (2.0)' },
+    ],
+    (lineSpacing) => commitSetup({ lineSpacing })
+  )
+
+  const footnoteRow = createSelectRow<FootnoteStyle>(
+    'Footnotes',
+    [
+      { value: 'arabic', label: '1, 2, 3 (Numbers)' },
+      { value: 'roman', label: 'i, ii, iii (Roman lower)' },
+      { value: 'Roman', label: 'I, II, III (Roman upper)' },
+      { value: 'alph', label: 'a, b, c (Letters lower)' },
+      { value: 'Alph', label: 'A, B, C (Letters upper)' },
+      { value: 'fnsymbol', label: '*, †, ‡, § (Symbols)' },
+    ],
+    (footnoteStyle) => commitSetup({ footnoteStyle })
+  )
+
+  const aspectRow = createSelectRow<BeamerAspect>(
+    'Aspect Ratio',
+    [
+      { value: '169', label: 'Widescreen (16:9)' },
+      { value: '43', label: 'Classic (4:3)' },
+    ],
+    (beamerAspect) => commitSetup({ beamerAspect })
+  )
+
+  const themeRow = createSelectRow<BeamerTheme>(
+    'Slide Theme',
+    [
+      { value: 'Madrid', label: 'Madrid' },
+      { value: 'Boadilla', label: 'Boadilla' },
+      { value: 'Warsaw', label: 'Warsaw' },
+      { value: 'Singapore', label: 'Singapore' },
+      { value: 'default', label: 'Default' },
+    ],
+    (beamerTheme) => commitSetup({ beamerTheme })
+  )
+
+  // Quick-init section shown when the file has no \documentclass yet
+  const initBox = document.createElement('div')
+  initBox.className = 'wx-init-box'
+  const initLabel = document.createElement('div')
+  initLabel.className = 'wx-init-hint'
+  initLabel.textContent = 'No \\documentclass yet — wrap as:'
+  const initBtns = document.createElement('div')
+  initBtns.className = 'wx-starter-pills'
+  for (const id of ['blank-article', 'apa7', 'ieee', 'report', 'beamer-slides']) {
+    const tpl = LATEX_TEMPLATES.find((t) => t.id === id)
+    if (!tpl) continue
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'wx-starter-pill'
+    btn.textContent = tpl.shortLabel
+    btn.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      const current = view.state.doc.toString()
+      const wrapped = wrapExistingContent(current, tpl.id)
+      view.dispatch({
+        changes: { from: 0, to: current.length, insert: wrapped },
+      })
+      menu.classList.remove('wx-dropdown-open')
+      view.focus()
+    })
+    initBtns.appendChild(btn)
+  }
+  initBox.append(initLabel, initBtns)
+
+  const docRows = [paperRow.row, fontRow.row, marginRow.row, columnRow.row, spacingRow.row, footnoteRow.row]
+  const slideRows = [aspectRow.row, themeRow.row]
+
+  menu.append(title, initBox, ...docRows, ...slideRows)
+
+  const syncVisibility = (setup: PageSetup) => {
+    title.textContent = setup.isPresentation ? 'Slide Setup (Beamer)' : 'Page Setup'
+    initBox.style.display = setup.hasPreamble ? 'none' : 'flex'
+    docRows.forEach((r) => {
+      r.style.display = setup.isPresentation ? 'none' : 'flex'
+    })
+    slideRows.forEach((r) => {
+      r.style.display = setup.isPresentation ? 'flex' : 'none'
+    })
+  }
+
+  const openPopover = () => {
+    const opening = !menu.classList.contains('wx-dropdown-open')
+    closeAll(menu)
+    if (opening) {
+      currentSetup = parsePageSetup(view.state.doc.toString())
+      paperRow.select.value = currentSetup.paperSize
+      fontRow.select.value = currentSetup.fontSize
+      marginRow.select.value = currentSetup.margins
+      columnRow.select.value = currentSetup.columns
+      spacingRow.select.value = currentSetup.lineSpacing
+      footnoteRow.select.value = currentSetup.footnoteStyle
+      aspectRow.select.value = currentSetup.beamerAspect
+      themeRow.select.value = currentSetup.beamerTheme
+      syncVisibility(currentSetup)
+      trigger.title = `Page Setup (${formatPageSetupSummary(currentSetup)})`
+    }
+    menu.classList.toggle('wx-dropdown-open', opening)
+  }
+
+  const trigger = createIconButton(
+    ICONS.pageSetup,
+    `Page Setup (${formatPageSetupSummary(currentSetup)})`,
+    openPopover,
+    'Page'
+  )
+
+  wrap.append(trigger, menu)
+  return { element: wrap, open: openPopover }
+}
+
+function createHeadingDropdown(
+  view: EditorView,
+  closeAll: (except?: HTMLElement) => void
+): HTMLElement {
+  const wrap = document.createElement('div')
+  wrap.className = 'wx-dropdown'
+
+  const menu = document.createElement('div')
+  menu.className = 'wx-dropdown-menu'
+
+  const trigger = createIconButton(ICONS.heading, 'Headings', () => {
+    const opening = !menu.classList.contains('wx-dropdown-open')
+    closeAll(menu)
+    menu.classList.toggle('wx-dropdown-open', opening)
+  })
+
+  const headings: Array<{ label: string; cmd: string; size: string }> = [
+    { label: 'Section', cmd: '\\section{', size: '15px' },
+    { label: 'Subsection', cmd: '\\subsection{', size: '13.5px' },
+    { label: 'Subsubsection', cmd: '\\subsubsection{', size: '12.5px' },
+    { label: 'Paragraph', cmd: '\\paragraph{', size: '12px' },
+  ]
+
+  for (const h of headings) {
+    const item = document.createElement('button')
+    item.type = 'button'
+    item.className = 'wx-dropdown-item'
+    item.style.fontSize = h.size
+    item.textContent = h.label
+    item.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      menu.classList.remove('wx-dropdown-open')
+      wrapSelection(view, h.cmd, '}')
+    })
+    menu.appendChild(item)
+  }
+
+  wrap.append(trigger, menu)
+  return wrap
+}
+
+function buildLatexTable(rows: number, cols: number): { before: string; after: string } {
+  const colSpec = 'l'.repeat(cols)
+  const headerCells = Array.from({ length: cols }, (_, c) => `Header ${c + 1}`).join(' & ')
+  const bodyRows = Array.from({ length: Math.max(1, rows - 1) }, () =>
+    Array.from({ length: cols }, () => ' ').join(' & ') + ' \\\\'
+  ).join('\n    ')
+
+  const before = [
+    '\\begin{table}[h]',
+    '  \\centering',
+    `  \\begin{tabular}{${colSpec}}`,
+    '    \\hline',
+    `    ${headerCells} \\\\`,
+    '    \\hline',
+    '    ',
+  ].join('\n')
+
+  const after = [
+    bodyRows.slice(1),
+    '    \\hline',
+    '  \\end{tabular}',
+    '  \\caption{Table caption}',
+    '\\end{table}\n',
+  ].join('\n')
+
+  return { before, after }
+}
+
+function createTablePicker(
+  view: EditorView,
+  closeAll: (except?: HTMLElement) => void
+): HTMLElement {
+  const wrap = document.createElement('div')
+  wrap.className = 'wx-dropdown'
+
+  const menu = document.createElement('div')
+  menu.className = 'wx-dropdown-menu wx-popover wx-table-popover'
+
+  const status = document.createElement('div')
+  status.className = 'wx-popover-title'
+  status.textContent = 'Insert Table (3 × 3)'
+
+  const grid = document.createElement('div')
+  grid.className = 'wx-table-grid'
+
+  const MAX_ROWS = 6
+  const MAX_COLS = 6
+  const cells: HTMLButtonElement[] = []
+
+  const highlight = (r: number, c: number) => {
+    status.textContent = `Insert Table (${r} × ${c})`
+    cells.forEach((cell) => {
+      const cr = Number(cell.dataset.row)
+      const cc = Number(cell.dataset.col)
+      cell.classList.toggle('wx-cell-active', cr <= r && cc <= c)
+    })
+  }
+
+  for (let r = 1; r <= MAX_ROWS; r++) {
+    for (let c = 1; c <= MAX_COLS; c++) {
+      const cell = document.createElement('button')
+      cell.type = 'button'
+      cell.className = 'wx-table-cell'
+      cell.dataset.row = String(r)
+      cell.dataset.col = String(c)
+      cell.addEventListener('mouseenter', () => highlight(r, c))
+      cell.addEventListener('mousedown', (event) => {
+        event.preventDefault()
+        menu.classList.remove('wx-dropdown-open')
+        const { before, after } = buildLatexTable(r, c)
+        insertBlock(view, before, after)
+      })
+      cells.push(cell)
+      grid.appendChild(cell)
+    }
+  }
+
+  highlight(3, 3)
+  menu.append(status, grid)
+
+  const trigger = createIconButton(ICONS.table, 'Insert Table', () => {
+    const opening = !menu.classList.contains('wx-dropdown-open')
+    closeAll(menu)
+    menu.classList.toggle('wx-dropdown-open', opening)
+  })
+
+  wrap.append(trigger, menu)
+  return wrap
+}
+
+function createLinkPopover(
+  view: EditorView,
+  closeAll: (except?: HTMLElement) => void
+): HTMLElement {
+  const wrap = document.createElement('div')
+  wrap.className = 'wx-dropdown'
+
+  const menu = document.createElement('div')
+  menu.className = 'wx-dropdown-menu wx-popover'
+
+  const title = document.createElement('div')
+  title.className = 'wx-popover-title'
+  title.textContent = 'Insert Link'
+
+  const textInput = document.createElement('input')
+  textInput.type = 'text'
+  textInput.className = 'wx-input'
+  textInput.placeholder = 'Link text'
+
+  const urlInput = document.createElement('input')
+  urlInput.type = 'url'
+  urlInput.className = 'wx-input'
+  urlInput.placeholder = 'https://example.com'
+
+  const submitBtn = document.createElement('button')
+  submitBtn.type = 'button'
+  submitBtn.className = 'wx-primary-btn'
+  submitBtn.textContent = 'Insert Link'
+
+  const submit = () => {
+    const url = urlInput.value.trim() || 'https://'
+    const text = textInput.value.trim() || url
+    const { from, to } = view.state.selection.main
+    const snippet = `\\href{${url}}{${text}}`
+    view.dispatch({
+      changes: { from, to, insert: snippet },
+      selection: { anchor: from + snippet.length },
+      scrollIntoView: true,
+    })
+    menu.classList.remove('wx-dropdown-open')
+    view.focus()
+  }
+
+  submitBtn.addEventListener('click', submit)
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      submit()
+    } else if (e.key === 'Escape') {
+      menu.classList.remove('wx-dropdown-open')
+      view.focus()
+    }
+  }
+  textInput.addEventListener('keydown', onKeyDown)
+  urlInput.addEventListener('keydown', onKeyDown)
+
+  menu.append(title, textInput, urlInput, submitBtn)
+
+  const trigger = createIconButton(ICONS.link, 'Insert Link (\\href)', () => {
+    const opening = !menu.classList.contains('wx-dropdown-open')
+    closeAll(menu)
+    menu.classList.toggle('wx-dropdown-open', opening)
+    if (opening) {
+      const { from, to } = view.state.selection.main
+      textInput.value = view.state.sliceDoc(from, to)
+      urlInput.value = 'https://'
+      window.setTimeout(() => (textInput.value ? urlInput : textInput).focus(), 0)
+    }
+  })
+
+  wrap.append(trigger, menu)
+  return wrap
+}
+
+export function mountTopToolbar(
+  container: HTMLElement,
+  view: EditorView,
+  callbacks: TopToolbarCallbacks
+): TopToolbarHandle {
+  container.textContent = ''
+  const inner = document.createElement('div')
+  inner.className = 'wx-topbar-inner'
+  inner.setAttribute('role', 'toolbar')
+  inner.setAttribute('aria-label', 'LaTeX editing toolbar')
+
+  const closeAll = (except?: HTMLElement) => {
+    inner.querySelectorAll('.wx-dropdown-open').forEach((el) => {
+      if (el !== except) el.classList.remove('wx-dropdown-open')
+    })
+  }
+
+  document.addEventListener('mousedown', (event) => {
+    if (!inner.contains(event.target as Node)) {
+      closeAll()
+    }
+  })
+
+  const outlineBtn = createIconButton(ICONS.outline, 'Toggle Document Outline', (btn) => {
+    const isOpen = callbacks.onToggleOutline()
+    btn.classList.toggle('wx-active', isOpen)
+  })
+
+  const markersBtn = createIconButton(
+    ICONS.markers,
+    'Show / hide layout markers (spacing, breaks, indent, alignment, size)',
+    (btn) => {
+      const enabled = callbacks.onToggleMarkers()
+      btn.classList.toggle('wx-active', enabled)
+    }
+  )
+  markersBtn.classList.toggle('wx-active', callbacks.isMarkersEnabled())
+  document.addEventListener('writex-markers', (event) => {
+    const detail = (event as CustomEvent<{ enabled: boolean }>).detail
+    markersBtn.classList.toggle('wx-active', Boolean(detail?.enabled))
+  })
+
+  const suggestBtn = createIconButton(
+    ICONS.suggest,
+    'Suggest edits: track your changes with the changes package',
+    (btn) => {
+      const on = callbacks.onToggleSuggest()
+      btn.classList.toggle('wx-active', on)
+    },
+    'Suggest'
+  )
+  document.addEventListener('writex-suggest', (event) => {
+    const detail = (event as CustomEvent<{ on: boolean }>).detail
+    suggestBtn.classList.toggle('wx-active', Boolean(detail?.on))
+  })
+  const commentBtn = createIconButton(ICONS.comment, 'Add a comment (changes package)', () => callbacks.onComment())
+  const zoteroBtn = createIconButton(ICONS.zotero, 'Insert citation from Zotero (Cmd/Ctrl+Alt+C)', () =>
+    callbacks.onZoteroCite()
+  )
+
+  const imageBtn = createIconButton(ICONS.image, 'Insert Image from File…', () => {
+    closeAll()
+    void callbacks.onPickImage().then((relativePath) => {
+      if (!relativePath) return
+      insertBlock(
+        view,
+        `\\begin{figure}[h]\n  \\centering\n  \\includegraphics[width=0.8\\textwidth]{${relativePath}}\n  \\caption{`,
+        '}\n\\end{figure}\n'
+      )
+    })
+  })
+
+  const pageSetup = createPageSetupDropdown(view, closeAll)
+
+  // Single unified flex-wrap row so ALL items (including Page Setup, PDF, Source) adjust together cleanly
+  inner.append(
+    outlineBtn,
+    pageSetup.element,
+    createSep(),
+    createHeadingDropdown(view, closeAll),
+    createIconButton(ICONS.bold, 'Bold (Cmd/Ctrl+B)', () => wrapSelection(view, '\\textbf{', '}')),
+    createIconButton(ICONS.italic, 'Italic (Cmd/Ctrl+I)', () => wrapSelection(view, '\\textit{', '}')),
+    createIconButton(ICONS.underline, 'Underline (\\underline)', () => wrapSelection(view, '\\underline{', '}')),
+    createIconButton(ICONS.code, 'Inline Code (Cmd/Ctrl+E)', () => wrapSelection(view, '\\texttt{', '}')),
+    createSep(),
+    createIconButton(ICONS.inlineMath, 'Inline Math (Cmd/Ctrl+M)', () => wrapSelection(view, '$', '$')),
+    createMathPaletteDropdown(view, ICONS.displayMath, closeAll),
+    createSep(),
+    createIconButton(ICONS.bulletList, 'Bulleted List (itemize)', () =>
+      insertBlock(view, '\\begin{itemize}\n  \\item ', '\n\\end{itemize}\n')
+    ),
+    createIconButton(ICONS.orderedList, 'Numbered List (enumerate)', () =>
+      insertBlock(view, '\\begin{enumerate}\n  \\item ', '\n\\end{enumerate}\n')
+    ),
+    createIconButton(ICONS.quote, 'Block Quote (quote)', () =>
+      insertBlock(view, '\\begin{quote}\n  ', '\n\\end{quote}\n')
+    ),
+    createTablePicker(view, closeAll),
+    createSep(),
+    createIconButton(ICONS.cite, 'Insert Citation (\\cite)', () => wrapSelection(view, '\\cite{', '}')),
+    zoteroBtn,
+    createIconButton(ICONS.ref, 'Insert Cross-Reference (\\ref)', () => wrapSelection(view, '\\ref{', '}')),
+    createLinkPopover(view, closeAll),
+    imageBtn,
+    createSep(),
+    markersBtn,
+    commentBtn,
+    suggestBtn,
+    createSep(),
+    createIconButton(ICONS.undo, 'Undo (Cmd/Ctrl+Z)', () => {
+      undo(view)
+      view.focus()
+    }),
+    createIconButton(ICONS.redo, 'Redo (Cmd/Ctrl+Shift+Z)', () => {
+      redo(view)
+      view.focus()
+    }),
+    createSep(),
+    createIconButton(
+      ICONS.pdf,
+      'Build PDF (Cmd/Ctrl+Alt+B)',
+      () => callbacks.onRunCommand('buildPdf'),
+      'PDF'
+    ),
+    createIconButton(
+      ICONS.source,
+      'Switch to Raw LaTeX Source (Cmd/Ctrl+Alt+E)',
+      () => callbacks.onRunCommand('toggleSource'),
+      'Source'
+    )
+  )
+
+  container.appendChild(inner)
+  return { openPageSetup: pageSetup.open }
+}

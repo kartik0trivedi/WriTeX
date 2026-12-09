@@ -1,0 +1,628 @@
+import { syntaxTree } from '@codemirror/language'
+import {
+  type EditorState,
+  type Extension,
+  type Range,
+  StateEffect,
+  StateField,
+} from '@codemirror/state'
+import {
+  Decoration,
+  type DecorationSet,
+  EditorView,
+  ViewPlugin,
+  type ViewUpdate,
+} from '@codemirror/view'
+import {
+  type FootnoteStyle,
+  formatFootnoteMarker,
+  parsePageSetup,
+} from '../../shared/pageSetup'
+import {
+  type StyleRulePack,
+  createEmptyRulePack,
+  inferHeuristicEnvRule,
+} from '../../shared/styleRules'
+import {
+  type CustomTextMacro,
+  type ExtractedMacros,
+  extractLatexMacros,
+  extractTextMacros,
+} from './macroExtractor'
+import {
+  collectInlineMarkAndHideDecorations,
+  selectionIntersects,
+} from './markDecorations'
+import {
+  type EnvironmentSpan,
+  MATH_ENVIRONMENTS,
+  type PreambleSpan,
+  findEnvironments,
+  findPreamble,
+  readCommandArgs,
+} from './parser'
+import {
+  AbstractFooterWidget,
+  AbstractHeaderWidget,
+  BulletWidget,
+  DividerWidget,
+  FootnoteWidget,
+} from './widgets/dividerWidget'
+import type { GrammarGap } from '../../shared/messages'
+import { findGrammarGaps } from './grammarGaps'
+import { getMarkerState, markerStateField, setMarkerStateEffect } from './layoutMarkers'
+import { ImageWidget } from './widgets/imageWidget'
+import { MathWidget } from './widgets/mathWidget'
+import { PreambleWidget } from './widgets/preambleWidget'
+
+export type CachedBlockItem =
+  | { kind: 'displayMath'; from: number; to: number; tex: string; block: boolean }
+  | { kind: 'image'; from: number; to: number; imagePath: string; optionsText: string }
+  | { kind: 'divider'; from: number; to: number; label: string }
+  | { kind: 'footnote'; from: number; to: number; marker: string; preview: string; editPos: number }
+  | {
+      kind: 'abstractCmd'
+      from: number
+      to: number
+      contentFrom: number
+      contentTo: number
+    }
+
+export interface LatexDocIndex {
+  preamble: PreambleSpan | null
+  preambleEnd: number
+  macros: ExtractedMacros
+  textMacros: Map<string, CustomTextMacro>
+  footnoteStyle: FootnoteStyle
+  /** Base font size of the document class in pt (10 when unspecified). */
+  fontSizePt: number
+  environments: EnvironmentSpan[]
+  blockItems: CachedBlockItem[]
+  /** Incremented only when the document index is rebuilt (useful for testing/profiling). */
+  revision: number
+}
+
+function buildDocIndex(
+  state: EditorState,
+  prev?: LatexDocIndex,
+  preambleTouched = true
+): LatexDocIndex {
+  const docText = state.doc.toString()
+  const tree = syntaxTree(state)
+
+  const preamble = preambleTouched || !prev ? findPreamble(docText) : prev.preamble
+  const preambleEnd = preamble ? preamble.to : 0
+  const macros = preambleTouched || !prev ? extractLatexMacros(docText) : prev.macros
+  const textMacros = preambleTouched || !prev ? extractTextMacros(docText) : prev.textMacros
+  const pageSetup = preambleTouched || !prev ? parsePageSetup(docText) : null
+  const footnoteStyle = pageSetup ? pageSetup.footnoteStyle : prev!.footnoteStyle
+  const fontSizePt = pageSetup ? Number.parseFloat(pageSetup.fontSize) || 10 : prev!.fontSizePt
+
+  const environments = findEnvironments(tree, docText)
+  const mathEnvSpans: Array<{ from: number; to: number }> = []
+  const blockItems: CachedBlockItem[] = []
+
+  for (const env of environments) {
+    if (env.from < preambleEnd) continue
+    if (MATH_ENVIRONMENTS.has(env.name)) {
+      mathEnvSpans.push({ from: env.from, to: env.to })
+      blockItems.push({
+        kind: 'displayMath',
+        from: env.from,
+        to: env.to,
+        tex: docText.slice(env.from, env.to),
+        block: true,
+      })
+    }
+  }
+
+  const insideMathEnv = (pos: number) =>
+    mathEnvSpans.some((span) => pos >= span.from && pos <= span.to)
+
+  let footnoteCounter = 0
+
+  tree.iterate({
+    from: preambleEnd,
+    enter(ref) {
+      if (insideMathEnv(ref.from)) return false
+
+      if (ref.name === 'DisplayMathDollar' || ref.name === 'DisplayMathBracket') {
+        if (ref.to - ref.from >= 4) {
+          const inner = docText.slice(ref.from + 2, ref.to - 2)
+          const spansLines = docText.slice(ref.from, ref.to).includes('\n')
+          blockItems.push({
+            kind: 'displayMath',
+            from: ref.from,
+            to: ref.to,
+            tex: inner,
+            block: spansLines,
+          })
+        }
+        return false
+      }
+
+      if (ref.name !== 'CommandName') return
+      const cmd = docText.slice(ref.from, ref.to)
+
+      if (cmd === '\\includegraphics') {
+        const args = readCommandArgs(ref.node, docText, 1, 1)
+        if (!args) return
+        const imgPath = docText
+          .slice(args.requiredArgs[0].contentFrom, args.requiredArgs[0].contentTo)
+          .trim()
+        const opts =
+          args.optionalArgs.length > 0
+            ? docText
+                .slice(args.optionalArgs[0].contentFrom, args.optionalArgs[0].contentTo)
+                .trim()
+            : ''
+        blockItems.push({
+          kind: 'image',
+          from: args.from,
+          to: args.to,
+          imagePath: imgPath,
+          optionsText: opts,
+        })
+        return
+      }
+
+      if (cmd === '\\abstract') {
+        const args = readCommandArgs(ref.node, docText, 1, 0)
+        if (!args) return
+        const arg = args.requiredArgs[0]
+        blockItems.push({
+          kind: 'abstractCmd',
+          from: args.from,
+          to: args.to,
+          contentFrom: arg.contentFrom,
+          contentTo: arg.contentTo,
+        })
+        return
+      }
+
+      if (cmd === '\\begin') {
+        const args = readCommandArgs(ref.node, docText, 1, 0)
+        if (!args) return
+        const envName = docText
+          .slice(args.requiredArgs[0].contentFrom, args.requiredArgs[0].contentTo)
+          .trim()
+        if (envName === 'document') {
+          blockItems.push({
+            kind: 'divider',
+            from: args.from,
+            to: args.to,
+            label: 'Document Body',
+          })
+        }
+        return
+      }
+
+      if (cmd === '\\footnote') {
+        const args = readCommandArgs(ref.node, docText, 1, 1)
+        if (!args) return
+        footnoteCounter += 1
+        const arg = args.requiredArgs[0]
+        const raw = docText.slice(arg.contentFrom, arg.contentTo)
+        const preview = raw.replace(/\s+/g, ' ').trim()
+        blockItems.push({
+          kind: 'footnote',
+          from: args.from,
+          to: args.to,
+          marker: formatFootnoteMarker(footnoteCounter, footnoteStyle),
+          preview,
+          editPos: arg.contentFrom,
+        })
+        return
+      }
+
+      if (cmd === '\\maketitle') {
+        blockItems.push({
+          kind: 'divider',
+          from: ref.from,
+          to: ref.to,
+          label: 'Title Block',
+        })
+        return
+      }
+
+      if (cmd === '\\end') {
+        const args = readCommandArgs(ref.node, docText, 1, 0)
+        if (!args) return
+        const envName = docText
+          .slice(args.requiredArgs[0].contentFrom, args.requiredArgs[0].contentTo)
+          .trim()
+        if (envName === 'document') {
+          blockItems.push({
+            kind: 'divider',
+            from: args.from,
+            to: args.to,
+            label: 'End of Document',
+          })
+        }
+      }
+    },
+  })
+
+  return {
+    preamble,
+    preambleEnd,
+    macros,
+    textMacros,
+    footnoteStyle,
+    fontSizePt,
+    environments,
+    blockItems,
+    revision: (prev?.revision ?? 0) + 1,
+  }
+}
+
+/**
+ * Caches preamble metadata, extracted KaTeX macros, environments, and block items.
+ * Recomputes ONLY when the document actually changes (never on cursor movement),
+ * and skips macro re-extraction when edits occur strictly after the preamble.
+ */
+export const latexDocIndexField = StateField.define<LatexDocIndex>({
+  create(state) {
+    return buildDocIndex(state)
+  },
+  update(prev, tr) {
+    if (!tr.docChanged) return prev
+
+    let preambleTouched = prev.preamble === null
+    if (!preambleTouched) {
+      tr.changes.iterChangedRanges((fromA) => {
+        if (fromA <= prev.preambleEnd) {
+          preambleTouched = true
+        }
+      })
+    }
+
+    return buildDocIndex(tr.state, prev, preambleTouched)
+  },
+})
+
+export const setStyleRulesEffect = StateEffect.define<StyleRulePack>()
+
+export const styleRulePackField = StateField.define<StyleRulePack>({
+  create() {
+    return createEmptyRulePack()
+  },
+  update(prev, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setStyleRulesEffect)) {
+        return effect.value
+      }
+    }
+    return prev
+  },
+})
+
+function getStyleRules(state: EditorState): StyleRulePack {
+  return state.field(styleRulePackField, false) ?? createEmptyRulePack()
+}
+
+function getDocIndex(state: EditorState): LatexDocIndex {
+  return state.field(latexDocIndexField, false) ?? buildDocIndex(state)
+}
+
+/**
+ * Builds block-level & multi-line replace decorations using the cached LatexDocIndex.
+ * On cursor movement, this does zero document stringification or syntax-tree walking.
+ */
+export function buildBlockDecorations(state: EditorState): DecorationSet {
+  const index = getDocIndex(state)
+  const styleRules = getStyleRules(state)
+  const selection = state.selection
+  const ranges: Range<Decoration>[] = []
+  const { macros, hash: macroHash } = index.macros
+
+  // 1. Collapsible preamble
+  if (index.preamble && !selectionIntersects(selection, index.preamble.from, index.preamble.to)) {
+    ranges.push(
+      Decoration.replace({
+        widget: new PreambleWidget(
+          index.preamble.from,
+          index.preamble.documentClass,
+          index.preamble.packageCount,
+          index.preamble.macroCount,
+          index.preamble.letterheadLines
+        ),
+        block: true,
+      }).range(index.preamble.from, index.preamble.to)
+    )
+  }
+
+  // 2. Cached environment styling (quote, verbatim, structural tags)
+  for (const env of index.environments) {
+    if (env.from < index.preambleEnd) continue
+    if (MATH_ENVIRONMENTS.has(env.name)) continue
+
+    if (env.name === 'abstract' || env.name === 'abstract*') {
+      const beginLine = state.doc.lineAt(env.beginFrom).number
+      const endLine = state.doc.lineAt(env.endTo).number
+      for (let ln = beginLine; ln <= endLine; ln++) {
+        const line = state.doc.line(ln)
+        const classes = ['wx-abstract-line']
+        if (ln === beginLine) classes.push('wx-abstract-top')
+        if (ln === endLine) classes.push('wx-abstract-bottom')
+        ranges.push(Decoration.line({ class: classes.join(' ') }).range(line.from))
+      }
+      if (!selectionIntersects(selection, env.beginFrom, env.beginTo)) {
+        ranges.push(
+          Decoration.replace({
+            widget: new AbstractHeaderWidget(env.beginFrom),
+          }).range(env.beginFrom, env.beginTo)
+        )
+      }
+      if (!selectionIntersects(selection, env.endFrom, env.endTo)) {
+        ranges.push(
+          Decoration.replace({
+            widget: new AbstractFooterWidget(env.endFrom),
+          }).range(env.endFrom, env.endTo)
+        )
+      }
+      continue
+    }
+
+    if (env.name === 'quote' || env.name === 'quotation') {
+      const startLine = state.doc.lineAt(env.contentFrom).number
+      const endLine = state.doc.lineAt(env.contentTo).number
+      for (let ln = startLine; ln <= endLine; ln++) {
+        const line = state.doc.line(ln)
+        if (line.from >= env.beginTo && line.to <= env.endFrom) {
+          ranges.push(Decoration.line({ class: 'wx-quote-line' }).range(line.from))
+        }
+      }
+    }
+
+    if (env.name === 'verbatim' || env.name === 'lstlisting' || env.name === 'minted') {
+      const startLine = state.doc.lineAt(env.contentFrom).number
+      const endLine = state.doc.lineAt(env.contentTo).number
+      for (let ln = startLine; ln <= endLine; ln++) {
+        const line = state.doc.line(ln)
+        if (line.from >= env.beginTo && line.to <= env.endFrom) {
+          ranges.push(Decoration.line({ class: 'wx-verbatim-line' }).range(line.from))
+        }
+      }
+    }
+
+    const envRule = styleRules.environments[env.name] ?? inferHeuristicEnvRule(env.name)
+    if (envRule?.role === 'align-center' || envRule?.role === 'align-right' || envRule?.role === 'align-left') {
+      const lineClass =
+        envRule.role === 'align-center'
+          ? 'wx-center-line'
+          : envRule.role === 'align-right'
+            ? 'wx-align-right'
+            : 'wx-align-left'
+      const startLine = state.doc.lineAt(env.contentFrom).number
+      const endLine = state.doc.lineAt(env.contentTo).number
+      for (let ln = startLine; ln <= endLine; ln++) {
+        const line = state.doc.line(ln)
+        if (line.from >= env.beginTo && line.to <= env.endFrom) {
+          ranges.push(Decoration.line({ class: lineClass }).range(line.from))
+        }
+      }
+      if (!selectionIntersects(selection, env.beginFrom, env.beginTo)) {
+        ranges.push(Decoration.replace({}).range(env.beginFrom, env.beginTo))
+      }
+      if (!selectionIntersects(selection, env.endFrom, env.endTo)) {
+        ranges.push(Decoration.replace({}).range(env.endFrom, env.endTo))
+      }
+      continue
+    }
+
+    if (envRule?.role === 'list') {
+      if (!selectionIntersects(selection, env.beginFrom, env.beginTo)) {
+        ranges.push(Decoration.replace({}).range(env.beginFrom, env.beginTo))
+      }
+      if (!selectionIntersects(selection, env.endFrom, env.endTo)) {
+        ranges.push(Decoration.replace({}).range(env.endFrom, env.endTo))
+      }
+      continue
+    }
+
+    if (
+      env.name === 'quote' ||
+      env.name === 'quotation' ||
+      env.name === 'figure'
+    ) {
+      if (!selectionIntersects(selection, env.beginFrom, env.beginTo)) {
+        ranges.push(Decoration.mark({ class: 'wx-env-tag' }).range(env.beginFrom, env.beginTo))
+      }
+      if (!selectionIntersects(selection, env.endFrom, env.endTo)) {
+        ranges.push(Decoration.mark({ class: 'wx-env-tag' }).range(env.endFrom, env.endTo))
+      }
+    }
+  }
+
+  // 3. Cached display math, images, footnotes, abstract commands, and dividers
+  for (const item of index.blockItems) {
+    if (item.kind === 'abstractCmd') {
+      const startLine = state.doc.lineAt(item.from).number
+      const endLine = state.doc.lineAt(item.to).number
+      for (let ln = startLine; ln <= endLine; ln++) {
+        const line = state.doc.line(ln)
+        const classes = ['wx-abstract-line']
+        if (ln === startLine) classes.push('wx-abstract-top')
+        if (ln === endLine) classes.push('wx-abstract-bottom')
+        ranges.push(Decoration.line({ class: classes.join(' ') }).range(line.from))
+      }
+      if (!selectionIntersects(selection, item.from, item.contentFrom)) {
+        ranges.push(
+          Decoration.replace({
+            widget: new AbstractHeaderWidget(item.from),
+          }).range(item.from, item.contentFrom)
+        )
+      }
+      if (!selectionIntersects(selection, item.contentTo, item.to)) {
+        ranges.push(
+          Decoration.replace({
+            widget: new AbstractFooterWidget(item.contentTo),
+          }).range(item.contentTo, item.to)
+        )
+      }
+      continue
+    }
+
+    if (selectionIntersects(selection, item.from, item.to)) continue
+
+    if (item.kind === 'displayMath') {
+      ranges.push(
+        Decoration.replace({
+          widget: new MathWidget(item.tex, true, macros, macroHash, item.from, item.to),
+          block: item.block,
+        }).range(item.from, item.to)
+      )
+    } else if (item.kind === 'image') {
+      ranges.push(
+        Decoration.replace({
+          widget: new ImageWidget(item.imagePath, item.optionsText, item.from),
+          block: true,
+        }).range(item.from, item.to)
+      )
+    } else if (item.kind === 'footnote') {
+      ranges.push(
+        Decoration.replace({
+          widget: new FootnoteWidget(item.marker, item.preview, item.editPos),
+        }).range(item.from, item.to)
+      )
+    } else {
+      ranges.push(
+        Decoration.replace({
+          widget: new DividerWidget(item.label, item.from),
+        }).range(item.from, item.to)
+      )
+    }
+  }
+
+  return Decoration.set(ranges, true)
+}
+
+/**
+ * Builds viewport-windowed inline decorations using cached preambleEnd & macros.
+ */
+export function buildInlineDecorations(
+  state: EditorState,
+  visibleRanges: readonly { from: number; to: number }[]
+): DecorationSet {
+  const index = getDocIndex(state)
+  const styleRules = getStyleRules(state)
+  const docText = state.doc.toString()
+  const selection = state.selection
+  const { macros, hash: macroHash } = index.macros
+
+  const ranges = collectInlineMarkAndHideDecorations(
+    state,
+    visibleRanges,
+    index.preambleEnd,
+    index.textMacros,
+    styleRules,
+    getMarkerState(state),
+    index.fontSizePt
+  )
+  const tree = syntaxTree(state)
+
+  for (const vis of visibleRanges) {
+    const scanFrom = Math.max(vis.from, index.preambleEnd)
+    if (scanFrom >= vis.to) continue
+
+    tree.iterate({
+      from: scanFrom,
+      to: vis.to,
+      enter(ref) {
+        if (ref.name === 'DisplayMathDollar' || ref.name === 'DisplayMathBracket') {
+          return false
+        }
+
+        if (ref.name === 'InlineMathDollar' || ref.name === 'InlineMathParen') {
+          const delimLen = ref.name === 'InlineMathDollar' ? 1 : 2
+          const raw = docText.slice(ref.from, ref.to)
+          if (
+            ref.to - ref.from >= delimLen * 2 &&
+            !raw.includes('\n') &&
+            !selectionIntersects(selection, ref.from, ref.to)
+          ) {
+            const inner = docText.slice(ref.from + delimLen, ref.to - delimLen)
+            ranges.push(
+              Decoration.replace({
+                widget: new MathWidget(inner, false, macros, macroHash, ref.from, ref.to),
+              }).range(ref.from, ref.to)
+            )
+          }
+          return false
+        }
+
+        if (ref.name === 'CommandName') {
+          const cmd = docText.slice(ref.from, ref.to)
+          if (cmd === '\\item' && !selectionIntersects(selection, ref.from, ref.to)) {
+            ranges.push(
+              Decoration.replace({
+                widget: new BulletWidget(ref.from),
+              }).range(ref.from, ref.to)
+            )
+          }
+        }
+      },
+    })
+  }
+
+  return Decoration.set(ranges, true)
+}
+
+const blockDecorationsField = StateField.define<DecorationSet>({
+  create(state) {
+    return buildBlockDecorations(state)
+  },
+  update(decorations, tr) {
+    if (
+      tr.docChanged ||
+      tr.selection ||
+      tr.effects.some((e) => e.is(setStyleRulesEffect))
+    ) {
+      return buildBlockDecorations(tr.state)
+    }
+    return decorations
+  },
+  provide: (field) => EditorView.decorations.from(field),
+})
+
+const inlineDecorationsPlugin = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet
+
+    constructor(view: EditorView) {
+      this.decorations = buildInlineDecorations(view.state, view.visibleRanges)
+    }
+
+    update(update: ViewUpdate) {
+      const rulesChanged = update.transactions.some((tr) =>
+        tr.effects.some((e) => e.is(setStyleRulesEffect) || e.is(setMarkerStateEffect))
+      )
+      if (update.docChanged || update.selectionSet || update.viewportChanged || rulesChanged) {
+        this.decorations = buildInlineDecorations(update.state, update.view.visibleRanges)
+      }
+    }
+  },
+  {
+    decorations: (plugin) => plugin.decorations,
+  }
+)
+
+export function latexVisualDecorations(): Extension {
+  return [
+    styleRulePackField,
+    markerStateField,
+    latexDocIndexField,
+    blockDecorationsField,
+    inlineDecorationsPlugin,
+  ]
+}
+
+/** Body commands the visual grammar does not understand (for the WriTeX sidebar). */
+export function computeGrammarGaps(state: EditorState): GrammarGap[] {
+  const index = getDocIndex(state)
+  const mathSpans = index.environments
+    .filter((env) => MATH_ENVIRONMENTS.has(env.name))
+    .map((env) => ({ from: env.from, to: env.to }))
+  return findGrammarGaps(state, index.preambleEnd, getStyleRules(state), index.textMacros, mathSpans)
+}

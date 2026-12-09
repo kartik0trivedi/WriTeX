@@ -1,0 +1,116 @@
+@top Document { item* }
+
+item {
+  Comment |
+  DisplayMathDollar |
+  DisplayMathBracket |
+  InlineMathDollar |
+  InlineMathParen |
+  BraceGroup |
+  BracketGroup |
+  CommandName |
+  EscapedChar |
+  EmDash |
+  EnDash |
+  LeftQuote |
+  RightQuote |
+  Text
+}
+
+BraceGroup {
+  BraceOpen item* BraceClose
+}
+
+BracketGroup {
+  BracketOpen bracketItem* BracketClose
+}
+
+bracketItem {
+  Comment |
+  InlineMathDollar |
+  InlineMathParen |
+  BraceGroup |
+  CommandName |
+  EscapedChar |
+  EmDash |
+  EnDash |
+  LeftQuote |
+  RightQuote |
+  Text
+}
+
+DisplayMathDollar {
+  DisplayDollar mathToken* DisplayDollar
+}
+
+DisplayMathBracket {
+  MathBracketOpen mathToken* MathBracketClose
+}
+
+InlineMathDollar {
+  Dollar mathToken* Dollar
+}
+
+InlineMathParen {
+  MathParenOpen mathToken* MathParenClose
+}
+
+MathBraceGroup {
+  BraceOpen mathToken* BraceClose
+}
+
+mathToken {
+  Comment |
+  MathBraceGroup |
+  BracketOpen |
+  BracketClose |
+  CommandName |
+  EscapedChar |
+  EmDash |
+  EnDash |
+  LeftQuote |
+  RightQuote |
+  Text
+}
+
+@tokens {
+  Comment { "%" ![\n]* }
+  DisplayDollar { "$$" }
+  Dollar { "$" }
+  MathBracketOpen { "\\[" }
+  MathBracketClose { "\\]" }
+  MathParenOpen { "\\(" }
+  MathParenClose { "\\)" }
+  CommandName { "\\" $[a-zA-Z@]+ "*"? }
+  EscapedChar { "\\" ![\n] }
+  EmDash { "---" }
+  EnDash { "--" }
+  LeftQuote { "``" }
+  RightQuote { "''" }
+  BraceOpen { "{" }
+  BraceClose { "}" }
+  BracketOpen { "[" }
+  BracketClose { "]" }
+  Text { ![%$\\{}\[\]\-`']+ | "-" | "`" | "'" }
+
+  @precedence {
+    DisplayDollar,
+    Dollar,
+    MathBracketOpen,
+    MathBracketClose,
+    MathParenOpen,
+    MathParenClose,
+    CommandName,
+    EscapedChar,
+    Comment,
+    EmDash,
+    EnDash,
+    LeftQuote,
+    RightQuote,
+    BraceOpen,
+    BraceClose,
+    BracketOpen,
+    BracketClose,
+    Text
+  }
+}
