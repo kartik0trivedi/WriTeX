@@ -23,6 +23,7 @@ import { findPreamble, latex } from './latex/parser'
 import {
   computeGrammarGaps,
   latexVisualDecorations,
+  setCompletionsVersionEffect,
   setStyleRulesEffect,
 } from './latex/widgetDecorations'
 import { setImageResolver } from './latex/widgets/imageWidget'
@@ -416,6 +417,9 @@ window.addEventListener('message', (event: MessageEvent<HostToWebviewMessage>) =
 
     case 'completions':
       setWorkspaceCompletions(message.citations, message.labels)
+      if (editorView) {
+        editorView.dispatch({ effects: setCompletionsVersionEffect.of(Date.now()) })
+      }
       break
 
     case 'styleRules':

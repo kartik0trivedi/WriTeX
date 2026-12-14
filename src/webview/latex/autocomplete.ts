@@ -12,6 +12,8 @@ import type { BibEntry, LabelEntry } from '../../shared/messages'
 
 let cachedCitations: BibEntry[] = []
 let cachedLabels: LabelEntry[] = []
+let citationMap = new Map<string, BibEntry>()
+let labelMap = new Map<string, LabelEntry>()
 
 export function setWorkspaceCompletions(
   citations: BibEntry[],
@@ -19,6 +21,52 @@ export function setWorkspaceCompletions(
 ): void {
   cachedCitations = citations
   cachedLabels = labels
+  citationMap = new Map(citations.map((c) => [c.key, c]))
+  labelMap = new Map(labels.map((l) => [l.key, l]))
+}
+
+export function getCitationByKey(key: string): BibEntry | undefined {
+  return citationMap.get(key.trim())
+}
+
+export function getLabelByKey(key: string): LabelEntry | undefined {
+  return labelMap.get(key.trim())
+}
+
+function extractSurname(rawAuthor: string): string {
+  const cleaned = rawAuthor.replace(/[{}]/g, '').trim()
+  if (!cleaned) return ''
+  if (cleaned.includes(',')) {
+    return cleaned.split(',')[0].trim()
+  }
+  const parts = cleaned.split(/\s+/)
+  return parts[parts.length - 1] ?? cleaned
+}
+
+/**
+ * Formats a BibEntry into a compact author-year label (e.g. "Vaswani et al., 2017",
+ * "Trivedi & Brucker, 2026", "Einstein, 1905").
+ */
+export function formatCitationAuthorYear(entry: BibEntry): string {
+  const authors = (entry.author ?? '')
+    .split(/\s+and\s+/i)
+    .map(extractSurname)
+    .filter(Boolean)
+
+  let authorStr = ''
+  if (authors.length === 1) authorStr = authors[0]
+  else if (authors.length === 2) authorStr = `${authors[0]} & ${authors[1]}`
+  else if (authors.length >= 3) authorStr = `${authors[0]} et al.`
+
+  if (authorStr && entry.year) return `${authorStr}, ${entry.year}`
+  if (authorStr) return authorStr
+  if (entry.year) return `${entry.key} (${entry.year})`
+  return entry.key
+}
+
+export function formatCitationTooltip(entry: BibEntry): string {
+  const head = formatCitationAuthorYear(entry)
+  return entry.title ? `${head} — ${entry.title}` : head
 }
 
 const COMMAND_SNIPPETS: Completion[] = [

@@ -1,25 +1,25 @@
 import { syntaxTree } from '@codemirror/language'
 import type { EditorSelection, EditorState, Range } from '@codemirror/state'
 import { Decoration } from '@codemirror/view'
+import { layoutCategoryOfCommand, type MarkerState } from '../../shared/layout'
+import { includePath } from '../../shared/project'
+import { REVIEW_COMMANDS, groupCommentThreads, scanReviewMarks } from '../../shared/review'
 import {
   type StyleRulePack,
   createEmptyRulePack,
   inferHeuristicCommandRule,
 } from '../../shared/styleRules'
-import { layoutCategoryOfCommand, type MarkerState } from '../../shared/layout'
-import { includePath } from '../../shared/project'
+import { decorateLayoutMarker } from './layoutDecorations'
+import type { CustomTextMacro } from './macroExtractor'
 import {
-  REVIEW_COMMANDS,
-  authorSlot,
-  groupCommentThreads,
-  parseKeyVals,
-  scanReviewMarks,
-} from '../../shared/review'
-import type { ReviewView } from './reviewState'
-import { LayoutMarkerWidget, markerLabel, markerVisible, spacingBandPx } from './layoutMarkers'
-import { CommentAnchorWidget, IncludeWidget, ReviewNoteWidget } from './reviewWidgets'
-import type { CustomTextMacro, MacroArgRole } from './macroExtractor'
+  decorateCitationOrRef,
+  decorateCustomTextMacro,
+  decorateStyleRuleCommand,
+} from './macroDecorations'
 import { readCommandArgs } from './parser'
+import { type DecorationContext, decorateReviewCommand } from './reviewDecorations'
+import type { ReviewView } from './reviewState'
+import { IncludeWidget } from './reviewWidgets'
 import { InlineTextWidget } from './widgets/dividerWidget'
 
 /** Like selectionIntersects, but a cursor sitting exactly on either edge does not count. */
@@ -74,13 +74,13 @@ const INLINE_FORMAT_CLASSES: Record<string, string> = {
   '\\textsc': 'wx-smallcaps',
 }
 
-const BADGE_CLASSES: Record<string, string> = {
-  '\\cite': 'wx-badge-cite',
-  '\\citep': 'wx-badge-cite',
-  '\\citet': 'wx-badge-cite',
-  '\\ref': 'wx-badge-ref',
-  '\\eqref': 'wx-badge-ref',
-  '\\label': 'wx-badge-label',
+const BADGE_KINDS: Record<string, 'cite' | 'ref' | 'label'> = {
+  '\\cite': 'cite',
+  '\\citep': 'cite',
+  '\\citet': 'cite',
+  '\\ref': 'ref',
+  '\\eqref': 'ref',
+  '\\label': 'label',
 }
 
 const HIDDEN_LAYOUT_COMMANDS = new Set([
@@ -125,25 +125,6 @@ const ESCAPED_SYMBOLS: Record<string, string> = {
   '\\_': '_',
 }
 
-function roleToClass(role: MacroArgRole, hasRule: boolean): string | null {
-  switch (role) {
-    case 'heading1':
-      return hasRule ? 'wx-h1 wx-h1-rule' : 'wx-h1'
-    case 'heading2':
-      return 'wx-h2'
-    case 'heading3':
-      return 'wx-h3'
-    case 'bold':
-      return 'wx-bold'
-    case 'italic':
-      return 'wx-italic'
-    case 'meta':
-      return 'wx-macro-meta'
-    default:
-      return null
-  }
-}
-
 /**
  * Collects mark decorations and inline syntax-hiding decorations for the visible
  * document ranges (cursor-aware: reveals raw LaTeX when cursor enters a command).
@@ -160,13 +141,14 @@ export function collectInlineMarkAndHideDecorations(
 ): Range<Decoration>[] {
   const ranges: Range<Decoration>[] = []
   const docText = state.doc.toString()
-  // \\comment marks that are replies inside a thread (rendered in the margin card, not inline)
+
   const commentReplies = new Set<number>()
   if (review.rail && docText.includes('\\comment')) {
     for (const thread of groupCommentThreads(docText, scanReviewMarks(docText))) {
       for (const reply of thread.replies) commentReplies.add(reply.from)
     }
   }
+
   const tree = syntaxTree(state)
   const selection = state.selection
 
@@ -174,6 +156,16 @@ export function collectInlineMarkAndHideDecorations(
     if (from < to && !docText.slice(from, to).includes('\n')) {
       ranges.push(Decoration.replace({}).range(from, to))
     }
+  }
+
+  const ctx: DecorationContext = {
+    state,
+    docText,
+    selection,
+    ranges,
+    addHide,
+    selectionIntersects,
+    selectionTouches,
   }
 
   for (const vis of visibleRanges) {
@@ -231,12 +223,8 @@ export function collectInlineMarkAndHideDecorations(
           if (raw === '\\\\') {
             let end = ref.to
             const next = ref.node.nextSibling
-            if (next && next.name === 'BracketGroup') {
-              end = next.to
-            }
-            if (!selectionIntersects(selection, ref.from, end)) {
-              addHide(ref.from, end)
-            }
+            if (next && next.name === 'BracketGroup') end = next.to
+            if (!selectionIntersects(selection, ref.from, end)) addHide(ref.from, end)
             return false
           }
           if (raw === '\\ ') {
@@ -260,7 +248,7 @@ export function collectInlineMarkAndHideDecorations(
           return false
         }
 
-        // Handle {\Huge ...} / {\Large ...} style brace groups
+        // Handle {\Huge ...} / {\LARGE ...} style brace groups
         if (ref.name === 'BraceGroup') {
           const firstChild = ref.node.firstChild?.nextSibling
           if (firstChild && firstChild.name === 'CommandName') {
@@ -297,100 +285,10 @@ export function collectInlineMarkAndHideDecorations(
           return
         }
 
-        // 1b. Review marks from the changes package (\\added, \\deleted, \\replaced, \\comment, \\highlight)
-        const reviewKind = REVIEW_COMMANDS[cmd]
-        if (reviewKind) {
-          const needed = reviewKind === 'replaced' ? 2 : 1
-          const args = readCommandArgs(ref.node, docText, needed, 1)
-          if (!args || args.requiredArgs.length < needed) return
-          const opt = args.optionalArgs[0]
-          const kv = opt ? parseKeyVals(docText.slice(opt.contentFrom, opt.contentTo)) : {}
-          const author = kv.id ?? ''
-          const slot = authorSlot(author)
-          const body = args.requiredArgs[0]
-          const old = reviewKind === 'replaced' ? args.requiredArgs[1] : undefined
-          const last = old ?? body
-          const multiLine = docText.slice(args.from, args.to).includes('\n')
-          // Syntax is revealed only when the cursor touches the command itself, not the text it wraps
-          const touchesSyntax =
-            selectionTouches(selection, args.from, body.contentFrom) ||
-            (old !== undefined && selectionTouches(selection, body.contentTo, old.contentFrom)) ||
-            selectionTouches(selection, last.contentTo, args.to)
-          const inside = selectionIntersects(selection, args.from, args.to)
-          const active = review.rail && inside
-          const authorAttr = { 'data-author': author, title: `${author || 'Unknown'} · ${reviewKind}` }
+        // 1b. Review marks (changes package)
+        if (decorateReviewCommand(cmd, ref.node, ctx, review, commentReplies)) return
 
-          if (reviewKind === 'comment') {
-            const text = docText.slice(body.contentFrom, body.contentTo)
-            if (inside && !review.rail) {
-              ranges.push(Decoration.mark({ class: 'wx-rv-raw' }).range(args.from, args.to))
-              return
-            }
-            if (multiLine) {
-              ranges.push(Decoration.mark({ class: 'wx-rv-raw' }).range(args.from, args.to))
-              return
-            }
-            if (review.rail || review.markup === 'none') {
-              // Text lives in the margin card; replies collapse into their thread
-              if (review.markup === 'none' || commentReplies.has(args.from)) {
-                ranges.push(Decoration.replace({}).range(args.from, args.to))
-              } else {
-                ranges.push(
-                  Decoration.replace({
-                    widget: new CommentAnchorWidget(author, slot, args.from, active),
-                  }).range(args.from, args.to)
-                )
-              }
-            } else {
-              ranges.push(
-                Decoration.replace({ widget: new ReviewNoteWidget(author, text, args.from) }).range(args.from, args.to)
-              )
-            }
-            return
-          }
-
-          const showMarks = review.markup === 'all'
-          if (reviewKind === 'highlight') {
-            if (review.markup !== 'none' && body.contentFrom < body.contentTo) {
-              const cls = `wx-rv-highlight wx-rv-a${slot}${active ? ' wx-rv-active' : ''}`
-              ranges.push(Decoration.mark({ class: cls, attributes: authorAttr }).range(body.contentFrom, body.contentTo))
-            }
-          } else if (reviewKind === 'deleted') {
-            if (showMarks && body.contentFrom < body.contentTo) {
-              ranges.push(Decoration.mark({ class: 'wx-rv-deleted', attributes: authorAttr }).range(body.contentFrom, body.contentTo))
-            }
-          } else if (showMarks && body.contentFrom < body.contentTo) {
-            ranges.push(Decoration.mark({ class: 'wx-rv-added', attributes: authorAttr }).range(body.contentFrom, body.contentTo))
-          }
-          if (old && showMarks && old.contentFrom < old.contentTo) {
-            ranges.push(Decoration.mark({ class: 'wx-rv-deleted', attributes: authorAttr }).range(old.contentFrom, old.contentTo))
-          }
-
-          if (touchesSyntax) return
-
-          // Simple / no markup: show the text as if the suggestion were accepted
-          if (!showMarks && reviewKind === 'deleted' && !multiLine && !inside) {
-            ranges.push(Decoration.replace({}).range(args.from, args.to))
-          } else if (!showMarks && old && !inside && !docText.slice(body.contentTo, args.to).includes('\n')) {
-            addHide(args.from, body.contentFrom)
-            ranges.push(Decoration.replace({}).range(body.contentTo, args.to))
-          } else {
-            addHide(args.from, body.contentFrom)
-            if (old) addHide(body.contentTo, old.contentFrom)
-            addHide(last.contentTo, args.to)
-          }
-          if (review.markup === 'simple' && reviewKind !== 'highlight') {
-            ranges.push(Decoration.line({ class: 'wx-rv-changebar' }).range(state.doc.lineAt(args.from).from))
-          }
-          if (reviewKind === 'highlight' && kv.comment && !review.rail && review.markup !== 'none') {
-            ranges.push(
-              Decoration.widget({ widget: new ReviewNoteWidget(author, kv.comment, args.from), side: 1 }).range(args.to)
-            )
-          }
-          return
-        }
-
-        // 1c. \input / \include / \subfile / \import: a chip that opens the file
+        // 1c. \input / \include / \subfile / \import
         if (/^\\(?:input|include|subfile|import|subimport)$/.test(cmd)) {
           const twoArgs = cmd.endsWith('import')
           const args = readCommandArgs(ref.node, docText, twoArgs ? 2 : 1, 0)
@@ -405,78 +303,29 @@ export function collectInlineMarkAndHideDecorations(
             to: args.to,
             line: 0,
           })
-          if (selectionIntersects(selection, args.from, args.to) || docText.slice(args.from, args.to).includes('\n')) return
-          ranges.push(
-            Decoration.replace({ widget: new IncludeWidget(cmd, target, args.from) }).range(args.from, args.to)
-          )
-          return
-        }
-
-        // 2a. Colour-coded layout markers: show hidden layout commands as small chips
-        //     (spacing, breaks, indentation, alignment, size) instead of swallowing them.
-        const layoutCategory = layoutCategoryOfCommand(cmd)
-        if (layoutCategory && layoutCategory !== 'label' && markerVisible(markers, layoutCategory)) {
-          const takesArg = /^\\(?:vspace|hspace|addvspace)\*?$/.test(cmd)
-          let end = ref.to
-          let argText: string | undefined
-          if (takesArg) {
-            const args = readCommandArgs(ref.node, docText, 1, 0)
-            if (!args) return
-            end = args.to
-            const a = args.requiredArgs[0]
-            argText = docText.slice(a.contentFrom, a.contentTo)
-          } else if (cmd === '\\pagebreak') {
-            const args = readCommandArgs(ref.node, docText, 0, 1)
-            if (args) end = args.to
-          }
-          const lineFrom = state.doc.lineAt(ref.from)
-          const aloneOnLine =
-            docText.slice(lineFrom.from, ref.from).trim() === '' &&
-            docText.slice(end, lineFrom.to).trim() === ''
-          // Unbalanced braces can make an argument run across lines; never replace a line break
-          if (selectionIntersects(selection, ref.from, end) || docText.slice(ref.from, end).includes('\n')) {
-            ranges.push(
-              Decoration.mark({ class: `wx-lm-raw wx-lm-${layoutCategory}` }).range(ref.from, end)
-            )
+          if (
+            selectionIntersects(selection, args.from, args.to) ||
+            docText.slice(args.from, args.to).includes('\n')
+          ) {
             return
           }
-          let hideTo = end
-          if (!aloneOnLine && docText[hideTo] === ' ') hideTo += 1
-          const label = markerLabel(layoutCategory, cmd, argText)
           ranges.push(
-            Decoration.replace({
-              widget: new LayoutMarkerWidget(
-                layoutCategory,
-                label,
-                docText.slice(ref.from, end),
-                ref.from
-              ),
-            }).range(ref.from, hideTo)
-          )
-          if (aloneOnLine) {
-            const band =
-              layoutCategory === 'spacing' ? spacingBandPx(cmd, argText, fontSizePt) : null
-            const classes = [`wx-lm-line`, `wx-lm-line-${layoutCategory}`]
-            const attributes: Record<string, string> = {}
-            if (band !== null) {
-              classes.push(band < 0 ? 'wx-lm-band wx-lm-band-negative' : 'wx-lm-band')
-              attributes.style = `--wx-lm-gap: ${Math.abs(band)}px`
-            }
-            ranges.push(
-              Decoration.line({ class: classes.join(' '), attributes }).range(lineFrom.from)
+            Decoration.replace({ widget: new IncludeWidget(cmd, target, args.from) }).range(
+              args.from,
+              args.to
             )
-          }
+          )
           return
         }
 
-        // 2. Layout-only noise commands (\noindent, \medskip, \Huge, \small, etc.)
+        // 2a. Colour-coded layout markers
+        if (decorateLayoutMarker(cmd, ref.node, ref.from, ref.to, ctx, markers, fontSizePt)) return
+
+        // 2b. Layout-only noise commands
         if (HIDDEN_LAYOUT_COMMANDS.has(cmd)) {
           let end = ref.to
-          // Also consume a single trailing space if present so words don't get double-spaced
           if (docText[end] === ' ') end += 1
-          if (!selectionIntersects(selection, ref.from, end)) {
-            addHide(ref.from, end)
-          }
+          if (!selectionIntersects(selection, ref.from, end)) addHide(ref.from, end)
           return
         }
 
@@ -488,57 +337,10 @@ export function collectInlineMarkAndHideDecorations(
           return
         }
 
-        // 3. Custom preamble text macros (\sectiontitle{...}, \entry{...}{...}{...}{...})
+        // 3. Custom preamble text macros
         const customMacro = textMacros.get(cmd)
         if (customMacro) {
-          const args = readCommandArgs(ref.node, docText, customMacro.argCount, 0)
-          if (!args) return
-
-          // Style each argument based on its inferred role
-          for (let i = 0; i < args.requiredArgs.length; i++) {
-            const arg = args.requiredArgs[i]
-            const cls = roleToClass(customMacro.argRoles[i], customMacro.hasRule)
-            if (cls && arg.contentFrom < arg.contentTo) {
-              ranges.push(Decoration.mark({ class: cls }).range(arg.contentFrom, arg.contentTo))
-            }
-          }
-
-          // Hide \macro{ opening when cursor is not touching it
-          const firstArg = args.requiredArgs[0]
-          if (!selectionIntersects(selection, args.from, firstArg.contentFrom)) {
-            addHide(args.from, firstArg.contentFrom)
-          }
-
-          // Between adjacent arguments: replace "}{" with a clean separator " · " if same line
-          for (let i = 0; i < args.requiredArgs.length - 1; i++) {
-            const curArg = args.requiredArgs[i]
-            const nextArg = args.requiredArgs[i + 1]
-            const gapFrom = curArg.contentTo
-            const gapTo = nextArg.contentFrom
-            if (selectionIntersects(selection, gapFrom, gapTo)) continue
-            if (docText.slice(gapFrom, gapTo).includes('\n')) continue
-
-            const curHasText = docText.slice(curArg.contentFrom, curArg.contentTo).trim().length > 0
-            const nextHasText =
-              docText.slice(nextArg.contentFrom, nextArg.contentTo).trim().length > 0 &&
-              !docText.slice(nextArg.contentFrom, nextArg.contentTo).trim().startsWith('\\begin{')
-
-            if (curHasText && nextHasText) {
-              ranges.push(
-                Decoration.replace({
-                  widget: new InlineTextWidget(' · ', 'wx-macro-sep', gapFrom),
-                }).range(gapFrom, gapTo)
-              )
-            } else {
-              addHide(gapFrom, gapTo)
-            }
-          }
-
-          // Hide closing "}" when cursor is not touching it
-          const lastArg = args.requiredArgs[args.requiredArgs.length - 1]
-          if (!selectionIntersects(selection, lastArg.contentTo, args.to)) {
-            addHide(lastArg.contentTo, args.to)
-          }
+          decorateCustomTextMacro(customMacro, ref.node, ctx)
           return
         }
 
@@ -600,68 +402,16 @@ export function collectInlineMarkAndHideDecorations(
           return
         }
 
-        // 7. \cite{}, \ref{}, \label{}
-        const badgeClass = BADGE_CLASSES[cmd]
-        if (badgeClass) {
+        // 7. \cite{}, \ref{}, \label{} (with rich author-year & target tooltips)
+        const badgeKind = BADGE_KINDS[cmd]
+        if (badgeKind) {
           const args = readCommandArgs(ref.node, docText, 1, 1)
-          if (!args) return
-          const arg = args.requiredArgs[0]
-          if (arg.contentFrom < arg.contentTo) {
-            ranges.push(
-              Decoration.mark({ class: badgeClass }).range(arg.contentFrom, arg.contentTo)
-            )
-          }
-          if (!selectionIntersects(selection, args.from, args.to)) {
-            addHide(args.from, arg.contentFrom)
-            addHide(arg.contentTo, args.to)
-          }
+          decorateCitationOrRef(badgeKind, args, ctx)
           return
         }
 
-        // 8. Dynamic StyleRulePack (kpsewhich / .writex/*.json) + Layer 1 Universal Heuristics
-        const rule = styleRules.commands[cmd] ?? inferHeuristicCommandRule(cmd)
-        if (!rule) return
-
-        if (rule.role === 'hide') {
-          if (rule.requiredArgs === 0) {
-            if (!selectionIntersects(selection, ref.from, ref.to)) {
-              addHide(ref.from, ref.to)
-            }
-          } else {
-            const args = readCommandArgs(ref.node, docText, rule.requiredArgs, rule.optionalArgs ?? 1)
-            if (args && !selectionIntersects(selection, args.from, args.to)) {
-              addHide(args.from, args.to)
-            }
-          }
-          return
-        }
-
-        const args = readCommandArgs(ref.node, docText, Math.max(1, rule.requiredArgs), rule.optionalArgs ?? 1)
-        if (!args) return
-        const targetArg = args.requiredArgs[0]
-        const roleClassMap: Record<string, string> = {
-          heading1: 'wx-h1',
-          heading2: 'wx-h2',
-          heading3: 'wx-h3',
-          heading4: 'wx-h4',
-          bold: 'wx-bold',
-          italic: 'wx-italic',
-          code: 'wx-code',
-          underline: 'wx-underline',
-          cite: 'wx-badge-cite',
-          ref: 'wx-badge-ref',
-          label: 'wx-badge-label',
-        }
-        const cls = roleClassMap[rule.role]
-        if (cls && targetArg.contentFrom < targetArg.contentTo) {
-          ranges.push(
-            Decoration.mark({ class: cls }).range(targetArg.contentFrom, targetArg.contentTo)
-          )
-        }
-        if (cls && !selectionIntersects(selection, args.from, args.to)) {
-          addHide(args.from, targetArg.contentFrom)
-          addHide(targetArg.contentTo, args.to)
-        }
+        // 8. Dynamic StyleRulePack + Layer 1 Universal Heuristics
+        decorateStyleRuleCommand(cmd, ref.node, ref.from, ref.to, ctx, styleRules)
       },
     })
   }
@@ -698,7 +448,7 @@ export function isCommandUnderstood(
     /^\\(?:input|include|subfile|import|subimport)$/.test(cmd) ||
     cmd in HEADING_CLASSES ||
     cmd in INLINE_FORMAT_CLASSES ||
-    cmd in BADGE_CLASSES ||
+    cmd in BADGE_KINDS ||
     cmd in ICON_COMMANDS ||
     HIDDEN_LAYOUT_COMMANDS.has(cmd) ||
     HIDDEN_ONE_ARG_COMMANDS.has(cmd) ||

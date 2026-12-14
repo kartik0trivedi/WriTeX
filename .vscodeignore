@@ -1,12 +1,15 @@
 .vscode/**
 .git/**
 .gitignore
+.backup-*/**
+Claude outputs/**
+sandbox/**
 node_modules/**
 src/**
 scripts/**
 test/**
 examples/**
 tsconfig.json
+vitest.config.ts
 *.vsix
 *.map
-.backup-*/**

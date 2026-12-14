@@ -4,19 +4,25 @@ export class InlineTextWidget extends WidgetType {
   constructor(
     readonly text: string,
     readonly className: string,
-    readonly nodeFrom: number
+    readonly nodeFrom: number,
+    readonly tooltip?: string
   ) {
     super()
   }
 
   eq(other: InlineTextWidget): boolean {
-    return other.text === this.text && other.className === this.className
+    return (
+      other.text === this.text &&
+      other.className === this.className &&
+      other.tooltip === this.tooltip
+    )
   }
 
   toDOM(view: EditorView): HTMLElement {
     const span = document.createElement('span')
     span.className = this.className
     span.textContent = this.text
+    if (this.tooltip) span.title = this.tooltip
     span.addEventListener('mousedown', (event) => {
       event.preventDefault()
       view.dispatch({ selection: { anchor: this.nodeFrom } })

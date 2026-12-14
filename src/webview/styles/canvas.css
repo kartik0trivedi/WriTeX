@@ -480,6 +480,62 @@ body[data-font='monospace'] {
   color: var(--vscode-editor-foreground);
 }
 
+/* Visual LaTeX Table (tabular) card */
+.wx-table-card {
+  margin: 14px 0;
+  border: 1px solid var(--wx-border-subtle);
+  border-radius: 6px;
+  overflow-x: auto;
+  background: var(--wx-surface-subtle);
+}
+
+.wx-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92em;
+  line-height: 1.5;
+}
+
+.wx-table th,
+.wx-table td {
+  padding: 6px 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--wx-border-subtle) 65%, transparent);
+  cursor: pointer;
+}
+
+.wx-table th {
+  font-weight: 600;
+  background: color-mix(in srgb, var(--vscode-editor-foreground, #ccc) 4%, transparent);
+}
+
+.wx-table tr:hover td,
+.wx-table tr:hover th {
+  background: color-mix(in srgb, var(--wx-accent) 8%, transparent);
+}
+
+.wx-table-rule-top td,
+.wx-table-rule-top th {
+  border-top: 1.5px solid var(--vscode-editor-foreground, #888);
+}
+
+.wx-table-rule-bottom td,
+.wx-table-rule-bottom th {
+  border-bottom: 1.5px solid var(--vscode-editor-foreground, #888);
+}
+
+.wx-table-meta {
+  padding: 4px 12px;
+  border-top: 1px solid var(--wx-border-subtle);
+  font-family: var(--wx-sans-font);
+  font-size: 11px;
+  color: var(--wx-muted);
+  cursor: pointer;
+}
+
+.wx-table-meta:hover {
+  color: var(--vscode-editor-foreground);
+}
+
 /* ------------------------------------------------------------------ */
 /* Colour-coded layout markers (spacing, breaks, indent, align, size)  */
 

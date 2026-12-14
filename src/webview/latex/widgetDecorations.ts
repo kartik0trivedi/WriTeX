@@ -61,6 +61,7 @@ import {
 import { ImageWidget } from './widgets/imageWidget'
 import { MathWidget } from './widgets/mathWidget'
 import { PreambleWidget } from './widgets/preambleWidget'
+import { TableWidget } from './widgets/tableWidget'
 
 export type CachedBlockItem =
   | { kind: 'displayMath'; from: number; to: number; tex: string; block: boolean }
@@ -293,6 +294,7 @@ export const latexDocIndexField = StateField.define<LatexDocIndex>({
 })
 
 export const setStyleRulesEffect = StateEffect.define<StyleRulePack>()
+export const setCompletionsVersionEffect = StateEffect.define<number>()
 
 export const styleRulePackField = StateField.define<StyleRulePack>({
   create() {
@@ -347,6 +349,19 @@ export function buildBlockDecorations(state: EditorState): DecorationSet {
   for (const env of index.environments) {
     if (env.from < index.preambleEnd) continue
     if (MATH_ENVIRONMENTS.has(env.name)) continue
+
+    if (env.name === 'tabular' || env.name === 'tabular*') {
+      if (!selectionIntersects(selection, env.from, env.to)) {
+        const rawTabular = state.doc.sliceString(env.from, env.to)
+        ranges.push(
+          Decoration.replace({
+            widget: new TableWidget(rawTabular, env.from, macros, macroHash),
+            block: true,
+          }).range(env.from, env.to)
+        )
+      }
+      continue
+    }
 
     if (env.name === 'abstract' || env.name === 'abstract*') {
       const beginLine = state.doc.lineAt(env.beginFrom).number
@@ -613,6 +628,7 @@ const inlineDecorationsPlugin = ViewPlugin.fromClass(
         tr.effects.some(
           (e) =>
             e.is(setStyleRulesEffect) ||
+            e.is(setCompletionsVersionEffect) ||
             e.is(setMarkerStateEffect) ||
             e.is(setMarkupViewEffect) ||
             e.is(setCommentRailEffect)
