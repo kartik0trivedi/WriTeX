@@ -3,6 +3,7 @@ import * as vscode from 'vscode'
 import type { HostToWebviewMessage, WebviewToHostMessage } from '../shared/messages'
 import { BaseTextEditorProvider } from './baseTextProvider'
 import { TEX_VIEW_TYPE } from './editorToggle'
+import { notifyLatexWorkshopOnSave } from './latexBridge'
 import { collectStyleRulesForDocument } from './packageIntrospector'
 import { ResourceResolver } from './resourceResolver'
 import type { WritexSidebarProvider } from './sidebar'
@@ -53,6 +54,13 @@ export class TexEditorProvider extends BaseTextEditorProvider {
       }
       if (file.endsWith('.tex') || file.endsWith('.cls') || file.endsWith('.sty') || file.endsWith('.json')) {
         void pushStyleRules()
+      }
+      if (
+        panel.active &&
+        savedDoc.uri.toString() === document.uri.toString() &&
+        file.endsWith('.tex')
+      ) {
+        void notifyLatexWorkshopOnSave(savedDoc.uri)
       }
     })
 

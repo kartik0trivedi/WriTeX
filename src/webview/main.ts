@@ -19,7 +19,7 @@ import { setIncludeOpener } from './latex/reviewWidgets'
 import { commentRail, editCommentAt, setRailHooks } from './ui/commentRail'
 import { getSuggestState, setSuggestEffect, suggestMode } from './latex/suggestMode'
 import { getMarkerState, setMarkerStateEffect } from './latex/layoutMarkers'
-import { latex } from './latex/parser'
+import { findPreamble, latex } from './latex/parser'
 import {
   computeGrammarGaps,
   latexVisualDecorations,
@@ -213,12 +213,22 @@ function mountEditor(
   applySettings(settings)
 
   const docLen = initialText.length
-  const initialSelection = selection
-    ? {
-        anchor: Math.max(0, Math.min(docLen, selection.anchor)),
-        head: Math.max(0, Math.min(docLen, selection.head)),
-      }
-    : undefined
+  let initialSelection: { anchor: number; head: number } | undefined
+  if (selection) {
+    initialSelection = {
+      anchor: Math.max(0, Math.min(docLen, selection.anchor)),
+      head: Math.max(0, Math.min(docLen, selection.head)),
+    }
+  } else {
+    // Place initial cursor at the start of the document body so the preamble starts
+    // neatly collapsed on first open instead of expanding at offset 0.
+    const preamble = findPreamble(initialText)
+    if (preamble && preamble.to < docLen) {
+      let bodyPos = preamble.to
+      while (bodyPos < docLen && /\s/.test(initialText[bodyPos])) bodyPos += 1
+      initialSelection = { anchor: bodyPos, head: bodyPos }
+    }
+  }
 
   const state = EditorState.create({
     doc: initialText,

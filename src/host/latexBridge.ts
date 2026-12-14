@@ -10,6 +10,7 @@ const LATEX_WORKSHOP_ID = 'james-yu.latex-workshop'
 const EXTRA_BIN_DIRS = ['/Library/TeX/texbin', '/opt/homebrew/bin', '/usr/local/bin']
 
 let outputChannel: vscode.OutputChannel | undefined
+const activeBuilds = new Set<string>()
 
 function getOutputChannel(): vscode.OutputChannel {
   if (!outputChannel) {
@@ -75,6 +76,29 @@ function getPdfUri(texUri: vscode.Uri): vscode.Uri {
   return vscode.Uri.file(path.join(parsed.dir, `${parsed.name}.pdf`))
 }
 
+function getBuildArtifactPaths(texUri: vscode.Uri): string[] {
+  const parsed = path.parse(texUri.fsPath)
+  const stem = path.join(parsed.dir, parsed.name)
+  return [`${stem}.pdf`, `${stem}.log`, `${stem}.aux`, `${stem}.fls`, `${stem}.fdb_latexmk`]
+}
+
+async function mtimeOf(filePath: string): Promise<number | null> {
+  try {
+    return (await fs.stat(filePath)).mtimeMs
+  } catch {
+    return null
+  }
+}
+
+async function maxMtimeOf(paths: string[]): Promise<number> {
+  let max = 0
+  for (const p of paths) {
+    const m = await mtimeOf(p)
+    if (m !== null && m > max) max = m
+  }
+  return max
+}
+
 async function runCompiler(
   binPath: string,
   args: string[],
@@ -120,31 +144,49 @@ function latexWorkshopInstalled(): boolean {
 /** True when LaTeX Workshop is installed and set to rebuild on save / file change. */
 function latexWorkshopAutoBuilds(): boolean {
   if (!latexWorkshopInstalled()) return false
-  const run = vscode.workspace.getConfiguration('latex-workshop').get<string>('latex.autoBuild.run', 'onFileChange')
+  const run = vscode.workspace
+    .getConfiguration('latex-workshop')
+    .get<string>('latex.autoBuild.run', 'onFileChange')
   return run === 'onFileChange' || run === 'onSave'
 }
 
-async function mtimeOf(filePath: string): Promise<number | null> {
-  try {
-    return (await fs.stat(filePath)).mtimeMs
-  } catch {
-    return null
-  }
-}
-
-/** Polls until `filePath` exists with a modification time newer than `before`. */
-async function waitForNewerFile(filePath: string, before: number | null, timeoutMs: number): Promise<boolean> {
+/**
+ * Polls until `pdfPath` has a modification time newer than `pdfBefore`.
+ * Also monitors `artifactPaths` during `activityGraceMs`: if LaTeX Workshop
+ * never touches any build artifact within `activityGraceMs`, returns `'inactive'`
+ * so WriTeX can fall back cleanly instead of hanging for minutes.
+ */
+async function waitForLatexWorkshopBuild(
+  pdfPath: string,
+  pdfBefore: number | null,
+  artifactPaths: string[],
+  artifactBefore: number,
+  activityGraceMs: number,
+  totalTimeoutMs: number
+): Promise<'updated' | 'inactive' | 'timeout'> {
   const start = Date.now()
-  while (Date.now() - start < timeoutMs) {
-    await new Promise((r) => setTimeout(r, 500))
-    const now = await mtimeOf(filePath)
-    if (now !== null && (before === null || now > before)) {
-      // Give the engine a moment to finish writing the file
-      await new Promise((r) => setTimeout(r, 400))
-      return true
+  let sawActivity = false
+
+  while (Date.now() - start < totalTimeoutMs) {
+    await new Promise((r) => setTimeout(r, 400))
+
+    const pdfNow = await mtimeOf(pdfPath)
+    if (pdfNow !== null && (pdfBefore === null || pdfNow > pdfBefore)) {
+      await new Promise((r) => setTimeout(r, 350))
+      return 'updated'
+    }
+
+    if (!sawActivity) {
+      const artNow = await maxMtimeOf(artifactPaths)
+      if (artNow > artifactBefore) {
+        sawActivity = true
+      } else if (Date.now() - start >= activityGraceMs) {
+        return 'inactive'
+      }
     }
   }
-  return false
+
+  return 'timeout'
 }
 
 /** Opens a PDF beside the editor; with LaTeX Workshop installed this uses its PDF viewer. */
@@ -155,14 +197,54 @@ async function openPdf(pdfUri: vscode.Uri): Promise<void> {
   })
 }
 
-async function buildWithLatexWorkshop(texUri: vscode.Uri): Promise<boolean> {
+async function triggerLatexWorkshopBuild(texUri: vscode.Uri): Promise<boolean> {
   const ext = vscode.extensions.getExtension(LATEX_WORKSHOP_ID)
   if (!ext) return false
   if (!ext.isActive) await ext.activate()
-  // LaTeX Workshop builds the root it detects; it takes no file argument
-  await vscode.commands.executeCommand('latex-workshop.build')
-  void texUri
+  // Pass rootFile & languageId explicitly so LaTeX Workshop knows which file to compile
+  // even when WriTeX's CustomTextEditor is focused (activeTextEditor === undefined).
+  await vscode.commands.executeCommand('latex-workshop.build', false, texUri.fsPath, 'latex')
   return true
+}
+
+/**
+ * Called when a `.tex` file is saved while open in WriTeX.
+ * Because `vscode.window.activeTextEditor` is undefined in a Custom Editor, LaTeX Workshop
+ * often misses saves from WriTeX. If LaTeX Workshop auto-build is enabled and it didn't
+ * already start compiling within 500 ms, we nudge it with the explicit root `.tex` path.
+ */
+export async function notifyLatexWorkshopOnSave(savedUri: vscode.Uri): Promise<void> {
+  if (!latexWorkshopAutoBuilds()) return
+  const config = vscode.workspace.getConfiguration('writex', savedUri)
+  const choice = config.get<CompilerChoice>('pdfCompiler', 'auto')
+  if (choice !== 'auto' && choice !== 'latex-workshop') return
+
+  const texUri = (await resolveProjectRoot(savedUri)) ?? savedUri
+  const key = texUri.fsPath
+  if (activeBuilds.has(key)) return
+
+  const artifacts = getBuildArtifactPaths(texUri)
+  const before = await maxMtimeOf(artifacts)
+
+  // Give LaTeX Workshop's own file watcher / save listener a brief chance to react first
+  await new Promise((r) => setTimeout(r, 500))
+  if (activeBuilds.has(key)) return
+
+  const after = await maxMtimeOf(artifacts)
+  if (after > before) {
+    // LaTeX Workshop is already building on its own — don't double-trigger
+    return
+  }
+
+  activeBuilds.add(key)
+  try {
+    await triggerLatexWorkshopBuild(texUri)
+  } catch (err) {
+    console.warn('[WriTeX] Failed to nudge LaTeX Workshop on save:', err)
+  } finally {
+    // Keep guard briefly so rapid saves don't pile up
+    setTimeout(() => activeBuilds.delete(key), 1500)
+  }
 }
 
 type CompilerChoice =
@@ -192,13 +274,10 @@ export async function buildPdf(uri?: vscode.Uri): Promise<void> {
     return
   }
 
-  const hadUnsaved = vscode.workspace.textDocuments.some(
-    (d) => d.isDirty && /\.(tex|bib|sty|cls)$/i.test(d.uri.fsPath)
-  )
   await vscode.workspace.saveAll(false)
   // In a multi-file project, always compile the main file
   const texUri = (await resolveProjectRoot(activeUri)) ?? activeUri
-  const pdfBefore = await mtimeOf(getPdfUri(texUri).fsPath)
+  const pdfUri = getPdfUri(texUri)
 
   // If the file has no \documentclass yet, offer a 1-click wrap before compiling
   const texDoc = await vscode.workspace.openTextDocument(texUri)
@@ -215,7 +294,8 @@ export async function buildPdf(uri?: vscode.Uri): Promise<void> {
       ],
       {
         title: 'WriTeX: Choose a Document Style Before Building PDF',
-        placeHolder: 'Wrap your text in a LaTeX style (or press Esc if this is an included subfile)',
+        placeHolder:
+          'Wrap your text in a LaTeX style (or press Esc if this is an included subfile)',
       }
     )
     if (!picked || !('id' in picked) || !picked.id) return
@@ -241,129 +321,140 @@ export async function buildPdf(uri?: vscode.Uri): Promise<void> {
     return
   }
 
-  // LaTeX Workshop rebuilds by itself when files change. Let it, and just show the result,
-  // so the two extensions never run latexmk in the same folder at the same time.
-  if ((choice === 'auto' || choice === 'latex-workshop') && latexWorkshopAutoBuilds()) {
-    const pdfUri = getPdfUri(texUri)
-    if (hadUnsaved) {
-      const updated = await vscode.window.withProgress(
-        {
-          location: vscode.ProgressLocation.Notification,
-          title: 'WriTeX: Waiting for LaTeX Workshop to build the PDF…',
-        },
-        () => waitForNewerFile(pdfUri.fsPath, pdfBefore, 180_000)
-      )
-      if (updated) {
-        await openPdf(pdfUri)
-        return
+  const key = texUri.fsPath
+  if (activeBuilds.has(key)) {
+    void vscode.window.showInformationMessage('WriTeX: A PDF build is already in progress.')
+    return
+  }
+
+  activeBuilds.add(key)
+  try {
+    const pdfBefore = await mtimeOf(pdfUri.fsPath)
+    const artifacts = getBuildArtifactPaths(texUri)
+    const artifactBefore = await maxMtimeOf(artifacts)
+
+    // 1. When LaTeX Workshop is installed (in 'auto' or 'latex-workshop' mode),
+    // explicitly trigger its build with the root .tex path so it works even from a Custom Editor.
+    if ((choice === 'auto' || choice === 'latex-workshop') && latexWorkshopInstalled()) {
+      const triggered = await triggerLatexWorkshopBuild(texUri)
+      if (triggered) {
+        const status = await vscode.window.withProgress(
+          {
+            location: vscode.ProgressLocation.Notification,
+            title: `WriTeX: Building ${path.basename(pdfUri.fsPath)} via LaTeX Workshop…`,
+          },
+          () =>
+            waitForLatexWorkshopBuild(
+              pdfUri.fsPath,
+              pdfBefore,
+              artifacts,
+              artifactBefore,
+              4_000,
+              120_000
+            )
+        )
+
+        if (status === 'updated') {
+          await openPdf(pdfUri)
+          return
+        }
+
+        if (choice === 'latex-workshop' || status === 'timeout') {
+          void vscode.window.showWarningMessage(
+            'WriTeX: LaTeX Workshop did not produce an updated PDF. Check View → Output → LaTeX Compiler.'
+          )
+          if (pdfBefore !== null) await openPdf(pdfUri)
+          return
+        }
+
+        // status === 'inactive' in 'auto' mode: LaTeX Workshop didn't start a build,
+        // so fall through cleanly to WriTeX's local compiler with zero collision.
       }
-      void vscode.window.showWarningMessage(
-        'WriTeX: LaTeX Workshop did not produce an updated PDF. Check its output (View → Output → LaTeX Compiler).'
+    }
+
+    // 2. Local compiler build (latexmk / pdflatex / xelatex / lualatex / tectonic)
+    const candidates =
+      choice === 'auto'
+        ? ['latexmk', 'pdflatex', 'xelatex', 'lualatex', 'tectonic']
+        : [choice]
+
+    let resolved: { name: string; bin: string } | null = null
+    for (const name of candidates) {
+      const bin = await resolveExecutable(name)
+      if (bin) {
+        resolved = { name, bin }
+        break
+      }
+    }
+
+    if (!resolved) {
+      void vscode.window.showErrorMessage(
+        'WriTeX: No LaTeX compiler found (checked latexmk, pdflatex, xelatex, lualatex, tectonic). Install MacTeX/TeX Live or LaTeX Workshop.'
       )
-      if (pdfBefore !== null) await openPdf(pdfUri)
       return
     }
-    if (pdfBefore !== null) {
+
+    const fileName = path.basename(texUri.fsPath)
+    const cwd = path.dirname(texUri.fsPath)
+    const channel = getOutputChannel()
+    channel.clear()
+    channel.appendLine(`[WriTeX] Building ${fileName} using ${resolved.name}...\n`)
+
+    const result = await vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: `WriTeX: Building ${path.basename(pdfUri.fsPath)}…`,
+        cancellable: false,
+      },
+      async () => {
+        return runCompiler(resolved.bin, buildArgsFor(resolved.name, fileName), cwd, channel)
+      }
+    )
+
+    let pdfExists = false
+    try {
+      await fs.access(pdfUri.fsPath)
+      pdfExists = true
+    } catch {
+      pdfExists = false
+    }
+
+    if (result.ok && pdfExists) {
       await openPdf(pdfUri)
       return
     }
-    // Nothing changed and no PDF yet: LaTeX Workshop has nothing to react to, so build here
-  }
 
-  const candidates =
-    choice === 'auto'
-      ? ['latexmk', 'pdflatex', 'xelatex', 'lualatex', 'tectonic']
-      : [choice]
-
-  let resolved: { name: string; bin: string } | null = null
-  for (const name of candidates) {
-    const bin = await resolveExecutable(name)
-    if (bin) {
-      resolved = { name, bin }
-      break
-    }
-  }
-
-  if (!resolved) {
-    // Fallback to LaTeX Workshop if installed
-    if (await buildWithLatexWorkshop(texUri)) {
-      const pdfUri = getPdfUri(texUri)
-      if (await waitForNewerFile(pdfUri.fsPath, pdfBefore, 180_000)) await openPdf(pdfUri)
+    if (pdfExists) {
+      await openPdf(pdfUri)
+      const action = await vscode.window.showWarningMessage(
+        `WriTeX: Built ${path.basename(pdfUri.fsPath)} with warnings/errors (exit ${result.code}).`,
+        'Show Log'
+      )
+      if (action === 'Show Log') channel.show(true)
       return
     }
 
-    void vscode.window.showErrorMessage(
-      'WriTeX: No LaTeX compiler found (checked latexmk, pdflatex, xelatex, lualatex, tectonic). Install MacTeX/TeX Live or LaTeX Workshop.'
-    )
-    return
-  }
+    const parsedErrors = parseLatexBuildErrors(result.output)
+    const firstErr = parsedErrors[0]
+    const summary = firstErr
+      ? `${firstErr.line ? `Line ${firstErr.line}: ` : ''}${firstErr.friendlyMessage}`
+      : `PDF build failed for ${fileName} (exit ${result.code}).`
 
-  const fileName = path.basename(texUri.fsPath)
-  const cwd = path.dirname(texUri.fsPath)
-  const pdfUri = getPdfUri(texUri)
-  const channel = getOutputChannel()
-  channel.clear()
-  channel.appendLine(`[WriTeX] Building ${fileName} using ${resolved.name}...\n`)
+    const actions = firstErr?.line ? ['Jump to Line', 'Show Log'] : ['Show Log']
+    const choiceBtn = await vscode.window.showErrorMessage(`WriTeX: ${summary}`, ...actions)
 
-  const result = await vscode.window.withProgress(
-    {
-      location: vscode.ProgressLocation.Notification,
-      title: `WriTeX: Building ${path.basename(pdfUri.fsPath)}…`,
-      cancellable: false,
-    },
-    async () => {
-      return runCompiler(resolved.bin, buildArgsFor(resolved.name, fileName), cwd, channel)
+    if (choiceBtn === 'Jump to Line' && firstErr?.line) {
+      const doc = await vscode.workspace.openTextDocument(texUri)
+      const editor = await vscode.window.showTextDocument(doc)
+      const lineIdx = Math.max(0, Math.min(doc.lineCount - 1, firstErr.line - 1))
+      const pos = new vscode.Position(lineIdx, 0)
+      editor.selection = new vscode.Selection(pos, pos)
+      editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter)
+    } else if (choiceBtn === 'Show Log') {
+      channel.show(true)
     }
-  )
-
-  // Check whether PDF was produced (some TeX runs exit non-zero on minor warnings yet still produce PDF)
-  let pdfExists = false
-  try {
-    await fs.access(pdfUri.fsPath)
-    pdfExists = true
-  } catch {
-    pdfExists = false
-  }
-
-  if (result.ok && pdfExists) {
-    await vscode.commands.executeCommand('vscode.open', pdfUri, {
-      viewColumn: vscode.ViewColumn.Beside,
-      preserveFocus: true,
-    })
-    return
-  }
-
-  if (pdfExists) {
-    await vscode.commands.executeCommand('vscode.open', pdfUri, {
-      viewColumn: vscode.ViewColumn.Beside,
-      preserveFocus: true,
-    })
-    const action = await vscode.window.showWarningMessage(
-      `WriTeX: Built ${path.basename(pdfUri.fsPath)} with warnings/errors (exit ${result.code}).`,
-      'Show Log'
-    )
-    if (action === 'Show Log') channel.show(true)
-    return
-  }
-
-  const parsedErrors = parseLatexBuildErrors(result.output)
-  const firstErr = parsedErrors[0]
-  const summary = firstErr
-    ? `${firstErr.line ? `Line ${firstErr.line}: ` : ''}${firstErr.friendlyMessage}`
-    : `PDF build failed for ${fileName} (exit ${result.code}).`
-
-  const actions = firstErr?.line ? ['Jump to Line', 'Show Log'] : ['Show Log']
-  const choiceBtn = await vscode.window.showErrorMessage(`WriTeX: ${summary}`, ...actions)
-
-  if (choiceBtn === 'Jump to Line' && firstErr?.line) {
-    const doc = await vscode.workspace.openTextDocument(texUri)
-    const editor = await vscode.window.showTextDocument(doc)
-    const lineIdx = Math.max(0, Math.min(doc.lineCount - 1, firstErr.line - 1))
-    const pos = new vscode.Position(lineIdx, 0)
-    editor.selection = new vscode.Selection(pos, pos)
-    editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter)
-  } else if (choiceBtn === 'Show Log') {
-    channel.show(true)
+  } finally {
+    activeBuilds.delete(key)
   }
 }
 
@@ -378,10 +469,7 @@ export async function viewPdf(uri?: vscode.Uri): Promise<void> {
   const pdfUri = getPdfUri(texUri)
   try {
     await fs.access(pdfUri.fsPath)
-    await vscode.commands.executeCommand('vscode.open', pdfUri, {
-      viewColumn: vscode.ViewColumn.Beside,
-      preserveFocus: true,
-    })
+    await openPdf(pdfUri)
   } catch {
     // PDF doesn't exist yet — build it now
     await buildPdf(texUri)

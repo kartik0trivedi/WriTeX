@@ -1,4 +1,4 @@
-import { syntaxTree } from '@codemirror/language'
+import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import {
   type EditorState,
   type Extension,
@@ -95,7 +95,10 @@ function buildDocIndex(
   preambleTouched = true
 ): LatexDocIndex {
   const docText = state.doc.toString()
-  const tree = syntaxTree(state)
+  // Parse synchronously up to a short 150 ms budget on initial load so Live View
+  // renders completely on the first frame instead of flashing raw LaTeX.
+  const tree =
+    (!prev ? ensureSyntaxTree(state, state.doc.length, 150) : null) ?? syntaxTree(state)
 
   const preamble = preambleTouched || !prev ? findPreamble(docText) : prev.preamble
   const preambleEnd = preamble ? preamble.to : 0
@@ -273,9 +276,10 @@ export const latexDocIndexField = StateField.define<LatexDocIndex>({
     return buildDocIndex(state)
   },
   update(prev, tr) {
-    if (!tr.docChanged) return prev
+    const treeChanged = syntaxTree(tr.state) !== syntaxTree(tr.startState)
+    if (!tr.docChanged && !treeChanged) return prev
 
-    let preambleTouched = prev.preamble === null
+    let preambleTouched = prev.preamble === null || (!tr.docChanged && treeChanged)
     if (!preambleTouched) {
       tr.changes.iterChangedRanges((fromA) => {
         if (fromA <= prev.preambleEnd) {
@@ -585,6 +589,7 @@ const blockDecorationsField = StateField.define<DecorationSet>({
     if (
       tr.docChanged ||
       tr.selection ||
+      syntaxTree(tr.state) !== syntaxTree(tr.startState) ||
       tr.effects.some((e) => e.is(setStyleRulesEffect))
     ) {
       return buildBlockDecorations(tr.state)
@@ -603,6 +608,7 @@ const inlineDecorationsPlugin = ViewPlugin.fromClass(
     }
 
     update(update: ViewUpdate) {
+      const treeChanged = syntaxTree(update.state) !== syntaxTree(update.startState)
       const rulesChanged = update.transactions.some((tr) =>
         tr.effects.some(
           (e) =>
@@ -612,7 +618,13 @@ const inlineDecorationsPlugin = ViewPlugin.fromClass(
             e.is(setCommentRailEffect)
         )
       )
-      if (update.docChanged || update.selectionSet || update.viewportChanged || rulesChanged) {
+      if (
+        update.docChanged ||
+        update.selectionSet ||
+        update.viewportChanged ||
+        treeChanged ||
+        rulesChanged
+      ) {
         this.decorations = buildInlineDecorations(update.state, update.view.visibleRanges)
       }
     }

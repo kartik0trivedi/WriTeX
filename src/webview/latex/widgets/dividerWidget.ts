@@ -69,15 +69,15 @@ export class DividerWidget extends WidgetType {
   }
 
   toDOM(view: EditorView): HTMLElement {
-    const div = document.createElement('div')
-    div.className = 'wx-divider-pill'
-    div.textContent = this.label
-    div.addEventListener('mousedown', (event) => {
+    const span = document.createElement('span')
+    span.className = 'wx-divider-pill'
+    span.textContent = this.label
+    span.addEventListener('mousedown', (event) => {
       event.preventDefault()
       view.dispatch({ selection: { anchor: this.nodeFrom } })
       view.focus()
     })
-    return div
+    return span
   }
 
   ignoreEvent(): boolean {
