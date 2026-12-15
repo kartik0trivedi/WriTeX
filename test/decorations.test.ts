@@ -19,7 +19,7 @@ function listDecoRanges(set: DecorationSet): Array<{ from: number; to: number }>
 }
 
 describe('Cursor-aware visual decorations', () => {
-  it('hides \\textbf syntax when cursor is outside and reveals when cursor enters', () => {
+  it('keeps \\textbf syntax hidden while editing text and reveals only when cursor touches the wrapper', () => {
     const doc = String.raw`Hello \textbf{world} today.`
     const boldStart = doc.indexOf('\\textbf')
 
@@ -34,16 +34,27 @@ describe('Cursor-aware visual decorations', () => {
     // Should include hide ranges for "\textbf{" and "}" plus bold mark on "world"
     expect(decosOutside.some((d) => d.from === boldStart && d.to === boldStart + 8)).toBe(true)
 
-    const stateInside = EditorState.create({
+    const stateInsideText = EditorState.create({
       doc,
       selection: { anchor: boldStart + 10 },
       extensions: [latex()],
     })
-    const decosInside = listDecoRanges(
-      buildInlineDecorations(stateInside, [{ from: 0, to: doc.length }])
+    const decosInsideText = listDecoRanges(
+      buildInlineDecorations(stateInsideText, [{ from: 0, to: doc.length }])
     )
-    // Prefix "\textbf{" should NOT be hidden while cursor is inside
-    expect(decosInside.some((d) => d.from === boldStart && d.to === boldStart + 8)).toBe(false)
+    // Editing inside "world" keeps "\textbf{" hidden (no sideways layout jump)
+    expect(decosInsideText.some((d) => d.from === boldStart && d.to === boldStart + 8)).toBe(true)
+
+    const stateOnSyntax = EditorState.create({
+      doc,
+      selection: { anchor: boldStart + 3 },
+      extensions: [latex()],
+    })
+    const decosOnSyntax = listDecoRanges(
+      buildInlineDecorations(stateOnSyntax, [{ from: 0, to: doc.length }])
+    )
+    // Explicitly entering "\textbf{" reveals the raw syntax
+    expect(decosOnSyntax.some((d) => d.from === boldStart && d.to === boldStart + 8)).toBe(false)
   })
 
   it('replaces inline math when cursor is outside and reveals when cursor enters', () => {
@@ -178,5 +189,71 @@ describe('Cursor-aware visual decorations', () => {
     expect(idx.preamble).not.toBeNull()
     expect(idx.preambleEnd).toBeLessThanOrEqual(absStart)
     expect(idx.blockItems.some((item) => item.kind === 'abstractCmd')).toBe(true)
+  })
+
+  it('collapses standalone \\begin{quote}/\\end{quote} tag lines including their newline so cursor stays inside quoted text', () => {
+    const doc = [
+      'Before quote.',
+      String.raw`\begin{quote}`,
+      '  Simplicity is prerequisite for reliability.',
+      String.raw`\end{quote}`,
+      'After quote.',
+    ].join('\n')
+
+    const quoteStart = doc.indexOf('  Simplicity')
+    const stateInsideQuote = EditorState.create({
+      doc,
+      selection: { anchor: quoteStart },
+      extensions: [latex(), latexDocIndexField],
+    })
+
+    const blockDecos = listDecoRanges(buildBlockDecorations(stateInsideQuote))
+    const beginLineStart = doc.indexOf('\\begin{quote}')
+    const endLineStart = doc.indexOf('\\end{quote}')
+    const afterStart = doc.indexOf('After quote.')
+
+    // Both tag lines (including their trailing newline) should be collapsed even when cursor sits right at start of quoted text
+    expect(blockDecos.some((d) => d.from === beginLineStart && d.to === quoteStart)).toBe(true)
+    expect(blockDecos.some((d) => d.from === endLineStart && d.to === afterStart)).toBe(true)
+    // Line decoration (wx-quote-line) must anchor at beginLineStart (the merged visual line start) so the vertical bar renders
+    expect(blockDecos.some((d) => d.from === beginLineStart && d.to === beginLineStart)).toBe(true)
+  })
+
+  it('collapses standalone \\end{abstract}, float tags, and hidden standalone layout lines including their newline', () => {
+    const doc = [
+      String.raw`\begin{abstract}`,
+      'Abstract body line.',
+      String.raw`\end{abstract}`,
+      'Intro paragraph.',
+      String.raw`\vspace{1em}`,
+      'Next paragraph.',
+      String.raw`\begin{figure}[ht]`,
+      String.raw`\caption{A chart}`,
+      String.raw`\end{figure}`,
+      'Final line.',
+    ].join('\n')
+
+    const state = EditorState.create({
+      doc,
+      selection: { anchor: doc.indexOf('Intro paragraph.') },
+      extensions: [latex(), latexDocIndexField],
+    })
+    const blockDecos = listDecoRanges(buildBlockDecorations(state))
+
+    const endAbstractStart = doc.indexOf('\\end{abstract}')
+    const introStart = doc.indexOf('Intro paragraph.')
+    expect(blockDecos.some((d) => d.from === endAbstractStart && d.to === introStart)).toBe(true)
+
+    const vspaceStart = doc.indexOf('\\vspace{1em}')
+    const nextParaStart = doc.indexOf('Next paragraph.')
+    expect(blockDecos.some((d) => d.from === vspaceStart && d.to === nextParaStart)).toBe(true)
+
+    const beginFigStart = doc.indexOf('\\begin{figure}[ht]')
+    const captionStart = doc.indexOf('\\caption{A chart}')
+    expect(blockDecos.some((d) => d.from === beginFigStart && d.to === captionStart)).toBe(true)
+
+    const endFigStart = doc.indexOf('\\end{figure}')
+    const finalStart = doc.indexOf('Final line.')
+    expect(blockDecos.some((d) => d.from === endFigStart && d.to === finalStart)).toBe(true)
   })
 })

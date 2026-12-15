@@ -511,6 +511,11 @@ body[data-toolbar='false'] .writex-topbar {
   background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.22));
 }
 
+.wx-tb-btn.wx-active {
+  background: var(--vscode-toolbar-activeBackground, rgba(55, 148, 255, 0.22));
+  color: var(--wx-accent);
+}
+
 .wx-tb-sep {
   width: 1px;
   height: 16px;

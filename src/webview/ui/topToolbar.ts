@@ -15,7 +15,7 @@ import {
   parsePageSetup,
 } from '../../shared/pageSetup'
 import { LATEX_TEMPLATES, wrapExistingContent } from '../../shared/templates'
-import { wrapSelection } from './floatingToolbar'
+import { isFormatActive, wrapSelection } from './floatingToolbar'
 import { createMathPaletteDropdown } from './mathPalette'
 
 export interface TopToolbarCallbacks {
@@ -659,18 +659,50 @@ export function mountTopToolbar(
 
   const pageSetup = createPageSetupDropdown(view, closeAll)
 
+  const boldBtn = createIconButton(ICONS.bold, 'Bold (Cmd/Ctrl+B)', () => wrapSelection(view, '\\textbf{', '}'))
+  const italicBtn = createIconButton(ICONS.italic, 'Italic (Cmd/Ctrl+I)', () => wrapSelection(view, '\\textit{', '}'))
+  const underlineBtn = createIconButton(ICONS.underline, 'Underline (\\underline)', () =>
+    wrapSelection(view, '\\underline{', '}')
+  )
+  const codeBtn = createIconButton(ICONS.code, 'Inline Code (Cmd/Ctrl+E)', () => wrapSelection(view, '\\texttt{', '}'))
+  const inlineMathBtn = createIconButton(ICONS.inlineMath, 'Inline Math (Cmd/Ctrl+M)', () =>
+    wrapSelection(view, '$', '$')
+  )
+  const citeBtn = createIconButton(ICONS.cite, 'Insert Citation (\\cite)', () => wrapSelection(view, '\\cite{', '}'))
+  const refBtn = createIconButton(ICONS.ref, 'Insert Cross-Reference (\\ref)', () => wrapSelection(view, '\\ref{', '}'))
+
+  const formatButtons: Array<{ btn: HTMLButtonElement; prefix: string; suffix: string }> = [
+    { btn: boldBtn, prefix: '\\textbf{', suffix: '}' },
+    { btn: italicBtn, prefix: '\\textit{', suffix: '}' },
+    { btn: underlineBtn, prefix: '\\underline{', suffix: '}' },
+    { btn: codeBtn, prefix: '\\texttt{', suffix: '}' },
+    { btn: inlineMathBtn, prefix: '$', suffix: '$' },
+    { btn: citeBtn, prefix: '\\cite{', suffix: '}' },
+    { btn: refBtn, prefix: '\\ref{', suffix: '}' },
+  ]
+  const syncTopFormatButtons = () => {
+    const state = view.state
+    for (const { btn, prefix, suffix } of formatButtons) {
+      const active = isFormatActive(state, prefix, suffix)
+      btn.classList.toggle('wx-active', active)
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false')
+    }
+  }
+  document.addEventListener('writex-format-state', syncTopFormatButtons)
+  syncTopFormatButtons()
+
   // Single unified flex-wrap row so ALL items (including Page Setup, PDF, Source) adjust together cleanly
   inner.append(
     outlineBtn,
     pageSetup.element,
     createSep(),
     createHeadingDropdown(view, closeAll),
-    createIconButton(ICONS.bold, 'Bold (Cmd/Ctrl+B)', () => wrapSelection(view, '\\textbf{', '}')),
-    createIconButton(ICONS.italic, 'Italic (Cmd/Ctrl+I)', () => wrapSelection(view, '\\textit{', '}')),
-    createIconButton(ICONS.underline, 'Underline (\\underline)', () => wrapSelection(view, '\\underline{', '}')),
-    createIconButton(ICONS.code, 'Inline Code (Cmd/Ctrl+E)', () => wrapSelection(view, '\\texttt{', '}')),
+    boldBtn,
+    italicBtn,
+    underlineBtn,
+    codeBtn,
     createSep(),
-    createIconButton(ICONS.inlineMath, 'Inline Math (Cmd/Ctrl+M)', () => wrapSelection(view, '$', '$')),
+    inlineMathBtn,
     createMathPaletteDropdown(view, ICONS.displayMath, closeAll),
     createSep(),
     createIconButton(ICONS.bulletList, 'Bulleted List (itemize)', () =>
@@ -684,9 +716,9 @@ export function mountTopToolbar(
     ),
     createTablePicker(view, closeAll),
     createSep(),
-    createIconButton(ICONS.cite, 'Insert Citation (\\cite)', () => wrapSelection(view, '\\cite{', '}')),
+    citeBtn,
     zoteroBtn,
-    createIconButton(ICONS.ref, 'Insert Cross-Reference (\\ref)', () => wrapSelection(view, '\\ref{', '}')),
+    refBtn,
     createLinkPopover(view, closeAll),
     imageBtn,
     createSep(),

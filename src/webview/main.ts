@@ -16,7 +16,12 @@ import { scanLayout } from '../shared/layout'
 import { isWrappable, scanReviewMarks } from '../shared/review'
 import { getReviewView, setMarkupViewEffect, type MarkupView } from './latex/reviewState'
 import { setIncludeOpener } from './latex/reviewWidgets'
-import { commentRail, editCommentAt, setRailHooks } from './ui/commentRail'
+import {
+  canShowCommentRail,
+  commentRail,
+  editCommentAt,
+  setRailHooks,
+} from './ui/commentRail'
 import { getSuggestState, setSuggestEffect, suggestMode } from './latex/suggestMode'
 import { getMarkerState, setMarkerStateEffect } from './latex/layoutMarkers'
 import { findPreamble, latex } from './latex/parser'
@@ -116,21 +121,21 @@ function insertComment(view: EditorView): void {
   const id = reviewAuthor.id
   const selected = view.state.sliceDoc(from, to)
   const wrap = from !== to && isWrappable(selected)
-  const rail = getReviewView(view.state).rail
+  const willUseRail = getReviewView(view.state).rail || canShowCommentRail(view.state)
   const insert = wrap ? `\\highlight[id=${id}, comment={}]{${selected}}` : `\\comment[id=${id}]{}`
   const at = wrap ? { from, to } : { from: from === to ? from : to }
-  // With the margin showing, the comment is typed in its card; otherwise inside the braces
-  const cursor = rail
+  // With the margin showing (or about to open for the first comment), type in its card
+  const cursor = willUseRail
     ? at.from + insert.length
     : at.from + (wrap ? `\\highlight[id=${id}, comment={`.length : `\\comment[id=${id}]{`.length)
+  if (willUseRail) editCommentAt(at.from)
   view.dispatch({
     changes: { ...at, insert },
     selection: { anchor: cursor },
     scrollIntoView: true,
     userEvent: 'input.writex.comment',
   })
-  if (rail) editCommentAt(at.from)
-  else view.focus()
+  if (!willUseRail) view.focus()
   vscode.postMessage({ type: 'ensureReviewSetup' })
 }
 

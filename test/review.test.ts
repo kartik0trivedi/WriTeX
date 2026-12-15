@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   acceptMark,
+  deleteReplyChange,
   initialsOf,
   isWrappable,
   parseChangesAuthors,
   parseKeyVals,
   rejectMark,
+  removeCommentAtPos,
   resolveAll,
   reviewSetupChanges,
   scanReviewMarks,
@@ -111,5 +113,22 @@ describe('comment threads', () => {
   it('escapes and unescapes typed text', () => {
     expect(escapeCommentText('a {b} & c\\d')).toBe('a \\{b\\} \\& c\\textbackslash{}d')
     expect(unescapeCommentText(escapeCommentText('50% {x} & y\\z'))).toBe('50% {x} & y\\z')
+  })
+
+  it('removes a single reply or deletes an adjacent comment cleanly on Backspace/Delete', () => {
+    const replied = apply(doc, [deleteReplyChange(doc, threads[0].replies[0])])
+    expect(replied).not.toContain('Agreed')
+    expect(replied).toContain('Is this right?')
+
+    // Backspace right after \comment[id=KT]{Separate note} deletes the whole comment
+    const endPos = threads[1].to
+    const backChanges = removeCommentAtPos(doc, endPos, 'backward')
+    expect(backChanges).not.toBeNull()
+    expect(apply(doc, backChanges!)).toBe(doc.slice(0, threads[1].from) + '.')
+
+    // Clicking × on the highlighted comment unwraps the highlight while keeping "claim"
+    const atChanges = removeCommentAtPos(doc, threads[0].from, 'at')
+    expect(atChanges).not.toBeNull()
+    expect(apply(doc, atChanges!)).toBe('A claim and later \\comment[id=KT]{Separate note}.')
   })
 })

@@ -1,4 +1,5 @@
 import { type EditorView, WidgetType } from '@codemirror/view'
+import { removeCommentAtPos } from '../../shared/review'
 
 let includeOpener: ((command: string, target: string) => void) | null = null
 
@@ -30,7 +31,22 @@ export class ReviewNoteWidget extends WidgetType {
     who.textContent = this.author || '✎'
     const body = document.createElement('span')
     body.textContent = this.text.length > 60 ? `${this.text.slice(0, 57)}…` : this.text
-    span.append(who, body)
+    const del = document.createElement('button')
+    del.type = 'button'
+    del.className = 'wx-rv-note-del'
+    del.textContent = '×'
+    del.title = 'Remove comment'
+    del.setAttribute('aria-label', 'Remove comment')
+    del.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      const changes = removeCommentAtPos(view.state.doc.toString(), this.nodeFrom, 'at')
+      if (changes && changes.length > 0) {
+        view.dispatch({ changes, userEvent: 'delete.writex.comment' })
+      }
+      view.focus()
+    })
+    span.append(who, body, del)
     span.addEventListener('mousedown', (event) => {
       event.preventDefault()
       view.dispatch({ selection: { anchor: this.nodeFrom }, scrollIntoView: true })

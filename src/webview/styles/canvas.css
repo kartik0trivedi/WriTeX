@@ -120,6 +120,12 @@ body[data-font='monospace'] {
   font-style: italic;
 }
 
+.wx-caption {
+  font-size: 0.9em;
+  color: var(--wx-muted);
+  font-style: italic;
+}
+
 .wx-h1 {
   font-size: 1.65em;
   font-weight: 700;
@@ -322,7 +328,7 @@ body[data-font='monospace'] {
 }
 
 .wx-quote-line {
-  border-left: 3px solid var(--wx-border-subtle);
+  border-left: 3px solid color-mix(in srgb, var(--wx-accent) 70%, transparent);
   padding-left: 16px !important;
   color: var(--wx-muted);
   font-style: italic;
@@ -539,12 +545,29 @@ body[data-font='monospace'] {
 /* ------------------------------------------------------------------ */
 /* Colour-coded layout markers (spacing, breaks, indent, align, size)  */
 
-.wx-lm-spacing { --wx-cat: var(--wx-cat-spacing); }
-.wx-lm-break { --wx-cat: var(--wx-cat-break); }
-.wx-lm-indent { --wx-cat: var(--wx-cat-indent); }
-.wx-lm-align { --wx-cat: var(--wx-cat-align); }
-.wx-lm-size { --wx-cat: var(--wx-cat-size); }
-.wx-lm-label { --wx-cat: var(--wx-cat-label); }
+.wx-lm-spacing {
+  --wx-cat: var(--wx-cat-spacing);
+}
+
+.wx-lm-break {
+  --wx-cat: var(--wx-cat-break);
+}
+
+.wx-lm-indent {
+  --wx-cat: var(--wx-cat-indent);
+}
+
+.wx-lm-align {
+  --wx-cat: var(--wx-cat-align);
+}
+
+.wx-lm-size {
+  --wx-cat: var(--wx-cat-size);
+}
+
+.wx-lm-label {
+  --wx-cat: var(--wx-cat-label);
+}
 
 .wx-lm {
   display: inline-block;
@@ -587,11 +610,9 @@ body[data-font='monospace'] {
   padding-top: 2px;
   padding-bottom: 2px;
   border-radius: 3px;
-  background: repeating-linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--wx-cat-spacing) 16%, transparent) 0 6px,
-    color-mix(in srgb, var(--wx-cat-spacing) 6%, transparent) 6px 12px
-  );
+  background: repeating-linear-gradient(135deg,
+      color-mix(in srgb, var(--wx-cat-spacing) 16%, transparent) 0 6px,
+      color-mix(in srgb, var(--wx-cat-spacing) 6%, transparent) 6px 12px);
 }
 
 #writex-editor .cm-line.wx-lm-band-negative {
@@ -607,12 +628,9 @@ body[data-font='monospace'] {
   text-align: center;
   padding-top: 6px;
   padding-bottom: 6px;
-  background: repeating-linear-gradient(
-      90deg,
+  background: repeating-linear-gradient(90deg,
       color-mix(in srgb, var(--wx-cat-break) 55%, transparent) 0 6px,
-      transparent 6px 10px
-    )
-    left center / 100% 2px no-repeat;
+      transparent 6px 10px) left center / 100% 2px no-repeat;
 }
 
 /* ------------------------------------------------------------------ */
@@ -655,7 +673,7 @@ body[data-font='monospace'] {
   gap: 4px;
   max-width: 28em;
   margin: 0 2px;
-  padding: 0 6px;
+  padding: 0 4px 0 6px;
   border-radius: 8px;
   font-family: var(--wx-sans-font);
   font-size: 11.5px;
@@ -668,6 +686,28 @@ body[data-font='monospace'] {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.wx-rv-note-del,
+.wx-card-reply-del {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.65;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 3px;
+  margin-left: auto;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.wx-rv-note-del:hover,
+.wx-card-reply-del:hover {
+  opacity: 1;
+  color: var(--vscode-editorError-foreground, #e5534b);
+  background: color-mix(in srgb, var(--vscode-editorError-foreground, #e5534b) 14%, transparent);
 }
 
 .wx-rv-note b {
@@ -709,12 +749,29 @@ body[data-font='monospace'] {
 /* Comment margin (Word-style)                                         */
 
 /* Author colours: six slots, each distinct in lightness as well as hue */
-.wx-rv-a0 { --wx-author: #2f6fdb; }
-.wx-rv-a1 { --wx-author: #c25a12; }
-.wx-rv-a2 { --wx-author: #8a44c4; }
-.wx-rv-a3 { --wx-author: #1f8a5b; }
-.wx-rv-a4 { --wx-author: #c2337a; }
-.wx-rv-a5 { --wx-author: #0f7f8f; }
+.wx-rv-a0 {
+  --wx-author: #2f6fdb;
+}
+
+.wx-rv-a1 {
+  --wx-author: #c25a12;
+}
+
+.wx-rv-a2 {
+  --wx-author: #8a44c4;
+}
+
+.wx-rv-a3 {
+  --wx-author: #1f8a5b;
+}
+
+.wx-rv-a4 {
+  --wx-author: #c2337a;
+}
+
+.wx-rv-a5 {
+  --wx-author: #0f7f8f;
+}
 
 .wx-rv-highlight[class*='wx-rv-a'] {
   background: color-mix(in srgb, var(--wx-author) 16%, transparent);

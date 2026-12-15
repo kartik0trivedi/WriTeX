@@ -13,6 +13,7 @@ import {
   ViewPlugin,
   type ViewUpdate,
 } from '@codemirror/view'
+import { layoutCategoryOfCommand } from '../../shared/layout'
 import {
   type FootnoteStyle,
   formatFootnoteMarker,
@@ -32,6 +33,7 @@ import {
 import {
   collectInlineMarkAndHideDecorations,
   selectionIntersects,
+  selectionTouches,
 } from './markDecorations'
 import {
   type EnvironmentSpan,
@@ -75,6 +77,8 @@ export type CachedBlockItem =
       contentFrom: number
       contentTo: number
     }
+  | { kind: 'standaloneLayout'; from: number; to: number; cmd: string }
+  | { kind: 'macroClose'; from: number; to: number }
 
 export interface LatexDocIndex {
   preamble: PreambleSpan | null
@@ -250,6 +254,54 @@ function buildDocIndex(
             label: 'End of Document',
           })
         }
+        return
+      }
+
+      // Standalone layout commands on their own line (collapsed cleanly when layout markers are off)
+      if (
+        /^\\(?:vspace|hspace|addvspace)\*?$/.test(cmd) ||
+        cmd === '\\medskip' ||
+        cmd === '\\bigskip' ||
+        cmd === '\\smallskip' ||
+        cmd === '\\centering' ||
+        cmd === '\\noindent' ||
+        cmd === '\\hrule' ||
+        cmd === '\\flushbottom'
+      ) {
+        const takesArg = /^\\(?:vspace|hspace|addvspace)\*?$/.test(cmd)
+        const args = takesArg ? readCommandArgs(ref.node, docText, 1, 0) : null
+        if (takesArg && !args) return
+        const itemFrom = ref.from
+        const itemTo = args ? args.to : ref.to
+        const line = state.doc.lineAt(itemFrom)
+        const endLine = state.doc.lineAt(itemTo)
+        if (
+          line.number === endLine.number &&
+          docText.slice(line.from, itemFrom).trim() === '' &&
+          docText.slice(itemTo, line.to).trim() === ''
+        ) {
+          blockItems.push({ kind: 'standaloneLayout', from: itemFrom, to: itemTo, cmd })
+        }
+        return
+      }
+
+      // Multi-arg custom text macro whose closing '}' sits alone on its own line (e.g. \entry{...}{...}{...}{\n...\n})
+      const customMacro = textMacros.get(cmd)
+      if (customMacro && customMacro.argCount > 1) {
+        const args = readCommandArgs(ref.node, docText, customMacro.argCount, 0)
+        if (args) {
+          const lastArg = args.requiredArgs[args.requiredArgs.length - 1]
+          const closeFrom = lastArg.contentTo
+          const closeTo = args.to
+          const closeLine = state.doc.lineAt(closeFrom)
+          if (
+            closeLine.number === state.doc.lineAt(closeTo).number &&
+            docText.slice(closeLine.from, closeFrom).trim() === '' &&
+            docText.slice(closeTo, closeLine.to).trim() === ''
+          ) {
+            blockItems.push({ kind: 'macroClose', from: closeFrom, to: closeTo })
+          }
+        }
       }
     },
   })
@@ -319,6 +371,43 @@ function getDocIndex(state: EditorState): LatexDocIndex {
 }
 
 /**
+ * Hides a `\begin{...}` or `\end{...}` tag cleanly. When the tag sits alone on its
+ * own line, collapses the line including its trailing newline so it leaves no ghost
+ * blank line and Up/Down arrow steps directly into the environment's editable content.
+ *
+ * Returns `true` when the tag's entire line + trailing newline was collapsed (meaning
+ * the following line's visual DOM block now starts at `line.from`).
+ */
+function hideEnvTag(
+  state: EditorState,
+  from: number,
+  to: number,
+  ranges: Range<Decoration>[]
+): boolean {
+  const line = state.doc.lineAt(from)
+  const endLine = state.doc.lineAt(to)
+  const aloneOnLine =
+    line.number === endLine.number &&
+    state.doc.sliceString(line.from, from).trim() === '' &&
+    state.doc.sliceString(to, line.to).trim() === ''
+
+  if (aloneOnLine && line.to < state.doc.length) {
+    const hideFrom = line.from
+    const hideTo = line.to + 1
+    if (!selectionTouches(state.selection, hideFrom, hideTo)) {
+      ranges.push(Decoration.replace({}).range(hideFrom, hideTo))
+      return true
+    }
+    return false
+  }
+
+  if (!selectionIntersects(state.selection, from, to)) {
+    ranges.push(Decoration.replace({}).range(from, to))
+  }
+  return false
+}
+
+/**
  * Builds block-level & multi-line replace decorations using the cached LatexDocIndex.
  * On cursor movement, this does zero document stringification or syntax-tree walking.
  */
@@ -365,22 +454,31 @@ export function buildBlockDecorations(state: EditorState): DecorationSet {
 
     if (env.name === 'abstract' || env.name === 'abstract*') {
       const beginLine = state.doc.lineAt(env.beginFrom).number
-      const endLine = state.doc.lineAt(env.endTo).number
-      for (let ln = beginLine; ln <= endLine; ln++) {
+      const endLineObj = state.doc.lineAt(env.endTo)
+      const endTagAlone =
+        state.doc.lineAt(env.endFrom).number === endLineObj.number &&
+        state.doc.sliceString(endLineObj.from, env.endFrom).trim() === '' &&
+        state.doc.sliceString(env.endTo, endLineObj.to).trim() === '' &&
+        endLineObj.number > beginLine
+
+      const lastVisibleLine = endTagAlone ? endLineObj.number - 1 : endLineObj.number
+      for (let ln = beginLine; ln <= lastVisibleLine; ln++) {
         const line = state.doc.line(ln)
         const classes = ['wx-abstract-line']
         if (ln === beginLine) classes.push('wx-abstract-top')
-        if (ln === endLine) classes.push('wx-abstract-bottom')
+        if (ln === lastVisibleLine) classes.push('wx-abstract-bottom')
         ranges.push(Decoration.line({ class: classes.join(' ') }).range(line.from))
       }
-      if (!selectionIntersects(selection, env.beginFrom, env.beginTo)) {
+      if (!selectionTouches(selection, env.beginFrom, env.beginTo)) {
         ranges.push(
           Decoration.replace({
             widget: new AbstractHeaderWidget(env.beginFrom),
           }).range(env.beginFrom, env.beginTo)
         )
       }
-      if (!selectionIntersects(selection, env.endFrom, env.endTo)) {
+      if (endTagAlone) {
+        hideEnvTag(state, env.endFrom, env.endTo, ranges)
+      } else if (!selectionTouches(selection, env.endFrom, env.endTo)) {
         ranges.push(
           Decoration.replace({
             widget: new AbstractFooterWidget(env.endFrom),
@@ -391,14 +489,22 @@ export function buildBlockDecorations(state: EditorState): DecorationSet {
     }
 
     if (env.name === 'quote' || env.name === 'quotation') {
+      const beginLine = state.doc.lineAt(env.beginFrom)
+      const beginCollapsed = hideEnvTag(state, env.beginFrom, env.beginTo, ranges)
+      hideEnvTag(state, env.endFrom, env.endTo, ranges)
       const startLine = state.doc.lineAt(env.contentFrom).number
       const endLine = state.doc.lineAt(env.contentTo).number
       for (let ln = startLine; ln <= endLine; ln++) {
         const line = state.doc.line(ln)
         if (line.from >= env.beginTo && line.to <= env.endFrom) {
-          ranges.push(Decoration.line({ class: 'wx-quote-line' }).range(line.from))
+          // When \begin{quote}\n is collapsed, CM6 merges beginLine + first content line
+          // into one visual line starting at beginLine.from, so the line decoration must
+          // anchor at beginLine.from to render on that merged line.
+          const linePos = beginCollapsed && ln === beginLine.number + 1 ? beginLine.from : line.from
+          ranges.push(Decoration.line({ class: 'wx-quote-line' }).range(linePos))
         }
       }
+      continue
     }
 
     if (env.name === 'verbatim' || env.name === 'lstlisting' || env.name === 'minted') {
@@ -420,49 +526,56 @@ export function buildBlockDecorations(state: EditorState): DecorationSet {
           : envRule.role === 'align-right'
             ? 'wx-align-right'
             : 'wx-align-left'
+      const beginLine = state.doc.lineAt(env.beginFrom)
+      const beginCollapsed = hideEnvTag(state, env.beginFrom, env.beginTo, ranges)
+      hideEnvTag(state, env.endFrom, env.endTo, ranges)
       const startLine = state.doc.lineAt(env.contentFrom).number
       const endLine = state.doc.lineAt(env.contentTo).number
       for (let ln = startLine; ln <= endLine; ln++) {
         const line = state.doc.line(ln)
         if (line.from >= env.beginTo && line.to <= env.endFrom) {
-          ranges.push(Decoration.line({ class: lineClass }).range(line.from))
+          const linePos = beginCollapsed && ln === beginLine.number + 1 ? beginLine.from : line.from
+          ranges.push(Decoration.line({ class: lineClass }).range(linePos))
         }
-      }
-      if (!selectionIntersects(selection, env.beginFrom, env.beginTo)) {
-        ranges.push(Decoration.replace({}).range(env.beginFrom, env.beginTo))
-      }
-      if (!selectionIntersects(selection, env.endFrom, env.endTo)) {
-        ranges.push(Decoration.replace({}).range(env.endFrom, env.endTo))
       }
       continue
     }
 
     if (envRule?.role === 'list') {
-      if (!selectionIntersects(selection, env.beginFrom, env.beginTo)) {
-        ranges.push(Decoration.replace({}).range(env.beginFrom, env.beginTo))
-      }
-      if (!selectionIntersects(selection, env.endFrom, env.endTo)) {
-        ranges.push(Decoration.replace({}).range(env.endFrom, env.endTo))
-      }
+      hideEnvTag(state, env.beginFrom, env.beginTo, ranges)
+      hideEnvTag(state, env.endFrom, env.endTo, ranges)
       continue
     }
 
     if (
-      env.name === 'quote' ||
-      env.name === 'quotation' ||
-      env.name === 'figure'
+      env.name === 'figure' ||
+      env.name === 'figure*' ||
+      env.name === 'table' ||
+      env.name === 'table*'
     ) {
-      if (!selectionIntersects(selection, env.beginFrom, env.beginTo)) {
-        ranges.push(Decoration.mark({ class: 'wx-env-tag' }).range(env.beginFrom, env.beginTo))
-      }
-      if (!selectionIntersects(selection, env.endFrom, env.endTo)) {
-        ranges.push(Decoration.mark({ class: 'wx-env-tag' }).range(env.endFrom, env.endTo))
-      }
+      hideEnvTag(state, env.beginFrom, env.beginTo, ranges)
+      hideEnvTag(state, env.endFrom, env.endTo, ranges)
+      continue
     }
   }
 
-  // 3. Cached display math, images, footnotes, abstract commands, and dividers
+  // 3. Cached display math, images, footnotes, abstract commands, standalone layout lines, and dividers
+  const markers = getMarkerState(state)
   for (const item of index.blockItems) {
+    if (item.kind === 'standaloneLayout') {
+      const cat = layoutCategoryOfCommand(item.cmd)
+      const shownAsMarker = Boolean(cat && cat !== 'label' && markers.enabled && !markers.hidden.includes(cat))
+      if (!shownAsMarker) {
+        hideEnvTag(state, item.from, item.to, ranges)
+      }
+      continue
+    }
+
+    if (item.kind === 'macroClose') {
+      hideEnvTag(state, item.from, item.to, ranges)
+      continue
+    }
+
     if (item.kind === 'abstractCmd') {
       const startLine = state.doc.lineAt(item.from).number
       const endLine = state.doc.lineAt(item.to).number
@@ -605,7 +718,7 @@ const blockDecorationsField = StateField.define<DecorationSet>({
       tr.docChanged ||
       tr.selection ||
       syntaxTree(tr.state) !== syntaxTree(tr.startState) ||
-      tr.effects.some((e) => e.is(setStyleRulesEffect))
+      tr.effects.some((e) => e.is(setStyleRulesEffect) || e.is(setMarkerStateEffect))
     ) {
       return buildBlockDecorations(tr.state)
     }

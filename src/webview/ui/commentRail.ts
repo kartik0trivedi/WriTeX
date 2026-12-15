@@ -4,14 +4,16 @@
  * they refer to. Cards are edited in place; replies and resolving write LaTeX back.
  */
 import type { Extension } from '@codemirror/state'
-import { type EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view'
+import { type EditorView, ViewPlugin, type ViewUpdate, keymap } from '@codemirror/view'
 import {
   type CommentThread,
   type ReviewMark,
   authorSlot,
+  deleteReplyChange,
   editCommentChange,
   groupCommentThreads,
   parseChangesAuthors,
+  removeCommentAtPos,
   replyChange,
   resolveThreadChanges,
   scanReviewMarks,
@@ -46,6 +48,14 @@ const RAIL_GAP = 28
 const MIN_PAGE = 520
 const CARD_GAP = 8
 
+/** True when the viewport is wide enough (and markup is visible) for the margin comment rail. */
+export function canShowCommentRail(state: import('@codemirror/state').EditorState): boolean {
+  const { markup } = getReviewView(state)
+  if (markup === 'none') return false
+  const shellWidth = document.getElementById('writex-shell')?.clientWidth ?? 0
+  return shellWidth >= MIN_PAGE + RAIL_WIDTH + RAIL_GAP + 56
+}
+
 interface Measured {
   want: boolean
   rail: boolean
@@ -63,8 +73,35 @@ function threadKey(threads: CommentThread[]): string {
     .join('#')
 }
 
+const commentBackspaceKeymap = keymap.of([
+  {
+    key: 'Backspace',
+    run(view) {
+      const sel = view.state.selection.main
+      if (!sel.empty) return false
+      const changes = removeCommentAtPos(view.state.doc.toString(), sel.head, 'backward')
+      if (!changes) return false
+      view.dispatch({ changes, userEvent: 'delete.writex.comment' })
+      return true
+    },
+  },
+  {
+    key: 'Delete',
+    run(view) {
+      const sel = view.state.selection.main
+      if (!sel.empty) return false
+      const changes = removeCommentAtPos(view.state.doc.toString(), sel.head, 'forward')
+      if (!changes) return false
+      view.dispatch({ changes, userEvent: 'delete.writex.comment' })
+      return true
+    },
+  },
+])
+
 export function commentRail(): Extension {
-  return ViewPlugin.fromClass(
+  return [
+    commentBackspaceKeymap,
+    ViewPlugin.fromClass(
     class {
       readonly rail: HTMLDivElement
       private readonly shell: HTMLElement | null
@@ -167,10 +204,10 @@ export function commentRail(): Extension {
         if (pendingEditAt !== null) {
           const at = pendingEditAt
           const i = m.threads.findIndex((t) => at >= t.from && at <= t.to)
-          if (i >= 0) {
+          if (i >= 0 && this.cards[i]) {
             pendingEditAt = null
-            const text = this.cards[i]?.querySelector('.wx-card-text') as HTMLElement | null
-            setTimeout(() => text?.click(), 0)
+            const text = this.cards[i].querySelector('.wx-card-text') as HTMLElement | null
+            requestAnimationFrame(() => text?.click())
           }
         }
 
@@ -238,11 +275,18 @@ export function commentRail(): Extension {
         resolve.type = 'button'
         resolve.className = 'wx-card-resolve'
         resolve.textContent = '✓'
-        resolve.title = 'Resolve (remove this comment thread)'
-        resolve.setAttribute('aria-label', 'Resolve comment thread')
-        resolve.addEventListener('click', () => {
+        resolve.title = 'Resolve & remove comment thread'
+        resolve.setAttribute('aria-label', 'Resolve and remove comment thread')
+        // Use mousedown so clicking Resolve while editing text never races with blur()
+        resolve.addEventListener('mousedown', (event) => {
+          event.preventDefault()
+          event.stopPropagation()
           const t = this.currentThread(index)
-          if (t) this.apply(resolveThreadChanges(t), 'input.writex.comment')
+          if (t) {
+            this.renderedKey = ''
+            this.apply(resolveThreadChanges(t), 'delete.writex.comment')
+            this.view.focus()
+          }
         })
         header.append(resolve)
         card.append(header)
@@ -259,11 +303,30 @@ export function commentRail(): Extension {
         thread.replies.forEach((reply, r) => {
           const row = document.createElement('div')
           row.className = 'wx-card-reply'
-          row.append(this.personRow(reply, names), this.textBlock(reply, index, r + 1))
+          const replyHead = this.personRow(reply, names)
+          const delReply = document.createElement('button')
+          delReply.type = 'button'
+          delReply.className = 'wx-card-reply-del'
+          delReply.textContent = '×'
+          delReply.title = 'Delete this reply'
+          delReply.setAttribute('aria-label', 'Delete reply')
+          delReply.addEventListener('mousedown', (event) => {
+            event.preventDefault()
+            event.stopPropagation()
+            const t = this.currentThread(index)
+            const target = t?.replies[r]
+            if (target) {
+              this.renderedKey = ''
+              this.apply([deleteReplyChange(this.view.state.doc.toString(), target)], 'delete.writex.comment')
+            }
+          })
+          replyHead.append(delReply)
+          row.append(replyHead, this.textBlock(reply, index, r + 1))
           card.append(row)
         })
 
-        if (active) card.append(this.replyBox(index))
+        const hasAnchorText = unescapeCommentText(thread.anchor.comment ?? '').trim().length > 0
+        if (active && hasAnchorText) card.append(this.replyBox(index))
         return card
       }
 
@@ -318,6 +381,16 @@ export function commentRail(): Extension {
           }
           const t = this.currentThread(threadIndex)
           const target = t ? [t.anchor, ...t.replies][markIndex] : undefined
+          if (t && target && value === '') {
+            // Clearing a reply deletes it; clearing a lone comment removes the thread
+            if (markIndex > 0) {
+              this.apply([deleteReplyChange(this.view.state.doc.toString(), target)], 'delete.writex.comment')
+            } else if (t.replies.length === 0) {
+              this.apply(resolveThreadChanges(t), 'delete.writex.comment')
+            }
+            this.renderedKey = ''
+            return
+          }
           const change = target ? editCommentChange(this.view.state.doc.toString(), target, value) : null
           if (change) this.apply([change], 'input.writex.comment')
           this.renderedKey = ''
@@ -377,5 +450,6 @@ export function commentRail(): Extension {
         return box
       }
     }
-  )
+  ),
+  ]
 }

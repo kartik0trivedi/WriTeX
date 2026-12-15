@@ -62,6 +62,7 @@ const HEADING_CLASSES: Record<string, string> = {
   '\\shorttitle': 'wx-doc-author',
   '\\affiliation': 'wx-doc-author',
   '\\keywords': 'wx-doc-author',
+  '\\caption': 'wx-caption',
 }
 
 const INLINE_FORMAT_CLASSES: Record<string, string> = {
@@ -344,7 +345,7 @@ export function collectInlineMarkAndHideDecorations(
           return
         }
 
-        // 4. Headings & front-matter
+        // 4. Headings & front-matter (keep \section{ / } hidden while editing words inside)
         const headingClass = HEADING_CLASSES[cmd]
         if (headingClass) {
           const args = readCommandArgs(ref.node, docText, 1, 1)
@@ -355,7 +356,10 @@ export function collectInlineMarkAndHideDecorations(
               Decoration.mark({ class: headingClass }).range(arg.contentFrom, arg.contentTo)
             )
           }
-          if (!selectionIntersects(selection, args.from, args.to)) {
+          const touchesSyntax =
+            selectionTouches(selection, args.from, arg.contentFrom) ||
+            selectionTouches(selection, arg.contentTo, args.to)
+          if (!touchesSyntax) {
             addHide(args.from, arg.contentFrom)
             addHide(arg.contentTo, args.to)
           }
@@ -363,6 +367,7 @@ export function collectInlineMarkAndHideDecorations(
         }
 
         // 5. Inline formatting (\textbf, \textit, \emph, \texttt, \underline, \textsc)
+        //    Keep wrapper hidden while typing/arrowing inside the text; reveal only when touching syntax
         const inlineClass = INLINE_FORMAT_CLASSES[cmd]
         if (inlineClass) {
           const args = readCommandArgs(ref.node, docText, 1, 0)
@@ -373,7 +378,10 @@ export function collectInlineMarkAndHideDecorations(
               Decoration.mark({ class: inlineClass }).range(arg.contentFrom, arg.contentTo)
             )
           }
-          if (!selectionIntersects(selection, args.from, args.to)) {
+          const touchesSyntax =
+            selectionTouches(selection, args.from, arg.contentFrom) ||
+            selectionTouches(selection, arg.contentTo, args.to)
+          if (!touchesSyntax) {
             addHide(args.from, arg.contentFrom)
             addHide(arg.contentTo, args.to)
           }

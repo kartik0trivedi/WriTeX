@@ -364,6 +364,41 @@ export function resolveThreadChanges(thread: CommentThread): TextChange[] {
   return [{ from: thread.from, to: thread.to, insert: kept }]
 }
 
+/** Deletes a single reply `\comment{…}` without resolving the whole thread. */
+export function deleteReplyChange(docText: string, reply: ReviewMark): TextChange {
+  let from = reply.from
+  // Consume a single preceding space or newline gap between replies if present
+  if (from > 0 && (docText[from - 1] === ' ' || docText[from - 1] === '\t')) {
+    from -= 1
+  }
+  return { from, to: reply.to, insert: '' }
+}
+
+/**
+ * Computes changes to cleanly remove a comment at or adjacent to `pos`:
+ * - `'at'`: resolves the entire thread covering `pos` (keeping highlighted text).
+ * - `'backward'` (Backspace): removes a `\comment{…}` ending right at `pos`.
+ * - `'forward'` (Delete): removes a `\comment{…}` starting right at `pos`.
+ */
+export function removeCommentAtPos(
+  docText: string,
+  pos: number,
+  direction: 'at' | 'backward' | 'forward' = 'at'
+): TextChange[] | null {
+  const marks = scanReviewMarks(docText)
+  if (direction === 'at') {
+    const threads = groupCommentThreads(docText, marks)
+    const thread = threads.find((t) => pos >= t.from && pos <= t.to)
+    return thread ? resolveThreadChanges(thread) : null
+  }
+
+  const target = marks.find((m) =>
+    m.kind === 'comment' && (direction === 'backward' ? m.to === pos : m.from === pos)
+  )
+  if (!target) return null
+  return [{ from: target.from, to: target.to, insert: '' }]
+}
+
 /** Stable colour slot (0–5) for an author id. */
 export function authorSlot(id: string): number {
   let h = 0
