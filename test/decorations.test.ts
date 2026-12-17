@@ -191,7 +191,7 @@ describe('Cursor-aware visual decorations', () => {
     expect(idx.blockItems.some((item) => item.kind === 'abstractCmd')).toBe(true)
   })
 
-  it('collapses standalone \\begin{quote}/\\end{quote} tag lines including their newline so cursor stays inside quoted text', () => {
+  it('hides standalone \\begin{quote}/\\end{quote} tag lines as zero-height block widgets without merging lines', () => {
     const doc = [
       'Before quote.',
       String.raw`\begin{quote}`,
@@ -209,17 +209,18 @@ describe('Cursor-aware visual decorations', () => {
 
     const blockDecos = listDecoRanges(buildBlockDecorations(stateInsideQuote))
     const beginLineStart = doc.indexOf('\\begin{quote}')
+    const beginLineEnd = beginLineStart + '\\begin{quote}'.length
     const endLineStart = doc.indexOf('\\end{quote}')
-    const afterStart = doc.indexOf('After quote.')
+    const endLineEnd = endLineStart + '\\end{quote}'.length
 
-    // Both tag lines (including their trailing newline) should be collapsed even when cursor sits right at start of quoted text
-    expect(blockDecos.some((d) => d.from === beginLineStart && d.to === quoteStart)).toBe(true)
-    expect(blockDecos.some((d) => d.from === endLineStart && d.to === afterStart)).toBe(true)
-    // Line decoration (wx-quote-line) must anchor at beginLineStart (the merged visual line start) so the vertical bar renders
-    expect(blockDecos.some((d) => d.from === beginLineStart && d.to === beginLineStart)).toBe(true)
+    // Both tag lines should be replaced on their own line range (not crossing '\n') so CM6 Up/Down arrow skips them without cursor hopping
+    expect(blockDecos.some((d) => d.from === beginLineStart && d.to === beginLineEnd)).toBe(true)
+    expect(blockDecos.some((d) => d.from === endLineStart && d.to === endLineEnd)).toBe(true)
+    // Line decoration (wx-quote-line) anchors directly on the quoted line itself
+    expect(blockDecos.some((d) => d.from === quoteStart && d.to === quoteStart)).toBe(true)
   })
 
-  it('collapses standalone \\end{abstract}, float tags, and hidden standalone layout lines including their newline', () => {
+  it('hides standalone \\end{abstract}, float tags, and hidden standalone layout lines as zero-height blocks', () => {
     const doc = [
       String.raw`\begin{abstract}`,
       'Abstract body line.',
@@ -241,19 +242,27 @@ describe('Cursor-aware visual decorations', () => {
     const blockDecos = listDecoRanges(buildBlockDecorations(state))
 
     const endAbstractStart = doc.indexOf('\\end{abstract}')
-    const introStart = doc.indexOf('Intro paragraph.')
-    expect(blockDecos.some((d) => d.from === endAbstractStart && d.to === introStart)).toBe(true)
+    expect(
+      blockDecos.some(
+        (d) => d.from === endAbstractStart && d.to === endAbstractStart + '\\end{abstract}'.length
+      )
+    ).toBe(true)
 
     const vspaceStart = doc.indexOf('\\vspace{1em}')
-    const nextParaStart = doc.indexOf('Next paragraph.')
-    expect(blockDecos.some((d) => d.from === vspaceStart && d.to === nextParaStart)).toBe(true)
+    expect(
+      blockDecos.some((d) => d.from === vspaceStart && d.to === vspaceStart + '\\vspace{1em}'.length)
+    ).toBe(true)
 
     const beginFigStart = doc.indexOf('\\begin{figure}[ht]')
-    const captionStart = doc.indexOf('\\caption{A chart}')
-    expect(blockDecos.some((d) => d.from === beginFigStart && d.to === captionStart)).toBe(true)
+    expect(
+      blockDecos.some(
+        (d) => d.from === beginFigStart && d.to === beginFigStart + '\\begin{figure}[ht]'.length
+      )
+    ).toBe(true)
 
     const endFigStart = doc.indexOf('\\end{figure}')
-    const finalStart = doc.indexOf('Final line.')
-    expect(blockDecos.some((d) => d.from === endFigStart && d.to === finalStart)).toBe(true)
+    expect(
+      blockDecos.some((d) => d.from === endFigStart && d.to === endFigStart + '\\end{figure}'.length)
+    ).toBe(true)
   })
 })

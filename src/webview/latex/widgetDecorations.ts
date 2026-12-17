@@ -12,6 +12,7 @@ import {
   EditorView,
   ViewPlugin,
   type ViewUpdate,
+  WidgetType,
 } from '@codemirror/view'
 import { layoutCategoryOfCommand } from '../../shared/layout'
 import {
@@ -71,12 +72,12 @@ export type CachedBlockItem =
   | { kind: 'divider'; from: number; to: number; label: string }
   | { kind: 'footnote'; from: number; to: number; marker: string; preview: string; editPos: number }
   | {
-      kind: 'abstractCmd'
-      from: number
-      to: number
-      contentFrom: number
-      contentTo: number
-    }
+    kind: 'abstractCmd'
+    from: number
+    to: number
+    contentFrom: number
+    contentTo: number
+  }
   | { kind: 'standaloneLayout'; from: number; to: number; cmd: string }
   | { kind: 'macroClose'; from: number; to: number }
 
@@ -168,8 +169,8 @@ function buildDocIndex(
         const opts =
           args.optionalArgs.length > 0
             ? docText
-                .slice(args.optionalArgs[0].contentFrom, args.optionalArgs[0].contentTo)
-                .trim()
+              .slice(args.optionalArgs[0].contentFrom, args.optionalArgs[0].contentTo)
+              .trim()
             : ''
         blockItems.push({
           kind: 'image',
@@ -371,19 +372,42 @@ function getDocIndex(state: EditorState): LatexDocIndex {
 }
 
 /**
+ * Zero-height block widget for standalone LaTeX tag lines (`\begin{quote}`, `\end{quote}`,
+ * `\begin{itemize}`, hidden `\vspace`, etc.). Using `block: true` on `line.from..line.to`
+ * avoids merging lines across newlines, so CodeMirror's `posAtCoords` skips it cleanly on
+ * Up/Down arrow without cursor hopping and adjacent `.cm-line` classes stay intact.
+ */
+class HiddenBlockTagWidget extends WidgetType {
+  get estimatedHeight(): number {
+    return 0
+  }
+
+  eq(): boolean {
+    return true
+  }
+
+  toDOM(): HTMLElement {
+    const el = document.createElement('div')
+    el.className = 'wx-hidden-tag'
+    el.setAttribute('aria-hidden', 'true')
+    return el
+  }
+}
+
+const HIDDEN_BLOCK_TAG_WIDGET = new HiddenBlockTagWidget()
+
+/**
  * Hides a `\begin{...}` or `\end{...}` tag cleanly. When the tag sits alone on its
- * own line, collapses the line including its trailing newline so it leaves no ghost
- * blank line and Up/Down arrow steps directly into the environment's editable content.
- *
- * Returns `true` when the tag's entire line + trailing newline was collapsed (meaning
- * the following line's visual DOM block now starts at `line.from`).
+ * own line, replaces `line.from..line.to` with a zero-height `block: true` widget so
+ * it leaves no blank line, CodeMirror skips it on Up/Down arrow (no cursor hopping),
+ * and `Decoration.line` classes on adjacent content lines are preserved natively.
  */
 function hideEnvTag(
   state: EditorState,
   from: number,
   to: number,
   ranges: Range<Decoration>[]
-): boolean {
+): void {
   const line = state.doc.lineAt(from)
   const endLine = state.doc.lineAt(to)
   const aloneOnLine =
@@ -391,20 +415,21 @@ function hideEnvTag(
     state.doc.sliceString(line.from, from).trim() === '' &&
     state.doc.sliceString(to, line.to).trim() === ''
 
-  if (aloneOnLine && line.to < state.doc.length) {
-    const hideFrom = line.from
-    const hideTo = line.to + 1
-    if (!selectionTouches(state.selection, hideFrom, hideTo)) {
-      ranges.push(Decoration.replace({}).range(hideFrom, hideTo))
-      return true
+  if (aloneOnLine) {
+    if (!selectionIntersects(state.selection, line.from, line.to)) {
+      ranges.push(
+        Decoration.replace({
+          widget: HIDDEN_BLOCK_TAG_WIDGET,
+          block: true,
+        }).range(line.from, line.to)
+      )
     }
-    return false
+    return
   }
 
   if (!selectionIntersects(state.selection, from, to)) {
     ranges.push(Decoration.replace({}).range(from, to))
   }
-  return false
 }
 
 /**
@@ -489,21 +514,16 @@ export function buildBlockDecorations(state: EditorState): DecorationSet {
     }
 
     if (env.name === 'quote' || env.name === 'quotation') {
-      const beginLine = state.doc.lineAt(env.beginFrom)
-      const beginCollapsed = hideEnvTag(state, env.beginFrom, env.beginTo, ranges)
-      hideEnvTag(state, env.endFrom, env.endTo, ranges)
       const startLine = state.doc.lineAt(env.contentFrom).number
       const endLine = state.doc.lineAt(env.contentTo).number
       for (let ln = startLine; ln <= endLine; ln++) {
         const line = state.doc.line(ln)
         if (line.from >= env.beginTo && line.to <= env.endFrom) {
-          // When \begin{quote}\n is collapsed, CM6 merges beginLine + first content line
-          // into one visual line starting at beginLine.from, so the line decoration must
-          // anchor at beginLine.from to render on that merged line.
-          const linePos = beginCollapsed && ln === beginLine.number + 1 ? beginLine.from : line.from
-          ranges.push(Decoration.line({ class: 'wx-quote-line' }).range(linePos))
+          ranges.push(Decoration.line({ class: 'wx-quote-line' }).range(line.from))
         }
       }
+      hideEnvTag(state, env.beginFrom, env.beginTo, ranges)
+      hideEnvTag(state, env.endFrom, env.endTo, ranges)
       continue
     }
 
@@ -526,18 +546,16 @@ export function buildBlockDecorations(state: EditorState): DecorationSet {
           : envRule.role === 'align-right'
             ? 'wx-align-right'
             : 'wx-align-left'
-      const beginLine = state.doc.lineAt(env.beginFrom)
-      const beginCollapsed = hideEnvTag(state, env.beginFrom, env.beginTo, ranges)
-      hideEnvTag(state, env.endFrom, env.endTo, ranges)
       const startLine = state.doc.lineAt(env.contentFrom).number
       const endLine = state.doc.lineAt(env.contentTo).number
       for (let ln = startLine; ln <= endLine; ln++) {
         const line = state.doc.line(ln)
         if (line.from >= env.beginTo && line.to <= env.endFrom) {
-          const linePos = beginCollapsed && ln === beginLine.number + 1 ? beginLine.from : line.from
-          ranges.push(Decoration.line({ class: lineClass }).range(linePos))
+          ranges.push(Decoration.line({ class: lineClass }).range(line.from))
         }
       }
+      hideEnvTag(state, env.beginFrom, env.beginTo, ranges)
+      hideEnvTag(state, env.endFrom, env.endTo, ranges)
       continue
     }
 

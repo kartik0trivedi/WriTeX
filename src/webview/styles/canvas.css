@@ -284,6 +284,16 @@ body[data-font='monospace'] {
   opacity: 0.55;
 }
 
+.wx-hidden-tag {
+  display: block;
+  height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  line-height: 0;
+  overflow: hidden;
+}
+
 /* Block environments */
 .wx-abstract-line {
   background: var(--wx-surface-subtle);
