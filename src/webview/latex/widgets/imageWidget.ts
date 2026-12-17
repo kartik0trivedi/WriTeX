@@ -28,6 +28,9 @@ export class ImageWidget extends WidgetType {
   }
 
   toDOM(view: EditorView): HTMLElement {
+    const wrap = document.createElement('div')
+    wrap.className = 'wx-block-wrap'
+
     const figure = document.createElement('div')
     figure.className = 'wx-image-card'
 
@@ -60,9 +63,11 @@ export class ImageWidget extends WidgetType {
         img.src = res.uri
         img.alt = this.imagePath
         img.className = 'wx-image-preview'
+        img.addEventListener('load', () => view.requestMeasure())
         img.addEventListener('error', () => {
           body.textContent = `Could not display image: ${this.imagePath}`
           body.classList.add('wx-image-error')
+          view.requestMeasure()
         })
         body.appendChild(img)
       } else {
@@ -83,7 +88,8 @@ export class ImageWidget extends WidgetType {
       renderResult({ error: `Image preview unavailable: ${this.imagePath}` })
     }
 
-    return figure
+    wrap.appendChild(figure)
+    return wrap
   }
 
   ignoreEvent(): boolean {

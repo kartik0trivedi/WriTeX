@@ -29,6 +29,30 @@ describe('DOM / CSS cursor-navigation & first-frame regression guards', () => {
         /margin(?:-(?:top|bottom))?\s*:/i
       )
     }
+
+    // Top-level block: true widget roots must not have non-zero vertical margin
+    // (CM6 HeightMap measures getBoundingClientRect().height, which ignores CSS margin
+    // and shifts mouse-click hit-testing downward on subsequent lines).
+    const blockWidgetSelectors = [
+      '.wx-preamble-wrap',
+      '.wx-block-wrap',
+      '.wx-math-display',
+      '.wx-hidden-tag',
+      '.wx-image-card',
+      '.wx-table-card',
+    ]
+    for (const sel of blockWidgetSelectors) {
+      const re = new RegExp(`(?:^|\\n)\\${sel}\\s*\\{([^}]*)\\}`)
+      const m = re.exec(css)
+      expect(m, `${sel} rule should exist in canvas.css`).not.toBeNull()
+      const marginMatch = /margin\s*:\s*([^;]+);/.exec(m![1])
+      if (marginMatch) {
+        expect(marginMatch[1].trim(), `${sel} must have margin: 0`).toBe('0')
+      }
+      expect(m![1], `${sel} must not set margin-top/margin-bottom`).not.toMatch(
+        /margin-(?:top|bottom)\s*:/i
+      )
+    }
   })
 
   it('keeps topbar pinned via flex-column viewport layout instead of fragile position: sticky', () => {

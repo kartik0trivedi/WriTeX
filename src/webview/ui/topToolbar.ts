@@ -15,7 +15,15 @@ import {
   parsePageSetup,
 } from '../../shared/pageSetup'
 import { LATEX_TEMPLATES, wrapExistingContent } from '../../shared/templates'
-import { isFormatActive, wrapSelection } from './floatingToolbar'
+import {
+  type BlockStyle,
+  computeBlockStyleChange,
+  computeClearFormatting,
+  detectBlockStyle,
+  detectListEnvironment,
+  isFormatActive,
+  wrapSelection,
+} from './floatingToolbar'
 import { createMathPaletteDropdown } from './mathPalette'
 
 export interface TopToolbarCallbacks {
@@ -58,7 +66,9 @@ const ICONS = {
   underline:
     '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.5 3v4.5a3.5 3.5 0 0 0 7 0V3M3.5 13.5h9"/></svg>',
   code:
-    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5"/></svg>',
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 3.5c-1.2 0-1.5.7-1.5 1.8v1.4c0 .7-.4 1.3-1 1.3.6 0 1 .6 1 1.3v1.4c0 1.1.3 1.8 1.5 1.8M10.5 3.5c1.2 0 1.5.7 1.5 1.8v1.4c0 .7.4 1.3 1 1.3-.6 0-1 .6-1 1.3v1.4c0 1.1-.3 1.8-1.5 1.8"/></svg>',
+  chevron:
+    '<svg class="wx-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5 6 7.5 9 4.5"/></svg>',
   inlineMath:
     '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 3.5h-7L9 8l-4.5 4.5h7"/></svg>',
   displayMath:
@@ -360,7 +370,80 @@ function createPageSetupDropdown(
   return { element: wrap, open: openPopover }
 }
 
-function createHeadingDropdown(
+const TOP_BLOCK_LABELS: Record<BlockStyle, string> = {
+  body: 'Body',
+  section: 'H1',
+  subsection: 'H2',
+  subsubsection: 'H3',
+  quote: 'Quote',
+}
+
+function createBlockStyleDropdown(
+  view: EditorView,
+  closeAll: (except?: HTMLElement) => void
+): { element: HTMLElement; sync: () => void } {
+  const wrap = document.createElement('div')
+  wrap.className = 'wx-dropdown'
+
+  const menu = document.createElement('div')
+  menu.className = 'wx-dropdown-menu'
+
+  const trigger = document.createElement('button')
+  trigger.type = 'button'
+  trigger.className = 'wx-tb-btn wx-topbar-btn wx-topbar-block-btn'
+  trigger.title = 'Block style (Body, Heading, Quote)'
+  trigger.setAttribute('aria-label', 'Block style')
+  const label = document.createElement('span')
+  label.textContent = 'Body'
+  trigger.append(label)
+  trigger.insertAdjacentHTML('beforeend', ICONS.chevron)
+
+  trigger.addEventListener('mousedown', (event) => {
+    event.preventDefault()
+    const opening = !menu.classList.contains('wx-dropdown-open')
+    closeAll(menu)
+    menu.classList.toggle('wx-dropdown-open', opening)
+  })
+
+  const choices: Array<{ style: BlockStyle; label: string; hint: string; cls?: string }> = [
+    { style: 'body', label: 'Body', hint: 'Normal' },
+    { style: 'section', label: 'Heading 1', hint: '\\section', cls: 'wx-menu-h1' },
+    { style: 'subsection', label: 'Heading 2', hint: '\\subsection', cls: 'wx-menu-h2' },
+    { style: 'subsubsection', label: 'Heading 3', hint: '\\subsubsection', cls: 'wx-menu-h3' },
+    { style: 'quote', label: 'Quote', hint: 'quote', cls: 'wx-menu-quote' },
+  ]
+
+  const itemButtons: Array<{ style: BlockStyle; btn: HTMLButtonElement }> = []
+  for (const choice of choices) {
+    const item = document.createElement('button')
+    item.type = 'button'
+    item.className = choice.cls ? `wx-float-menu-item ${choice.cls}` : 'wx-float-menu-item'
+    item.innerHTML = `<span>${choice.label}</span><span class="wx-float-menu-hint">${choice.hint}</span>`
+    item.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      menu.classList.remove('wx-dropdown-open')
+      const change = computeBlockStyleChange(view.state, choice.style)
+      if (change) view.dispatch(change)
+      view.focus()
+    })
+    itemButtons.push({ style: choice.style, btn: item })
+    menu.appendChild(item)
+  }
+
+  const sync = () => {
+    const active = detectBlockStyle(view.state)
+    label.textContent = TOP_BLOCK_LABELS[active]
+    trigger.classList.toggle('wx-active', active !== 'body')
+    for (const { style, btn } of itemButtons) {
+      btn.classList.toggle('wx-active', style === active)
+    }
+  }
+
+  wrap.append(trigger, menu)
+  return { element: wrap, sync }
+}
+
+function createStyleExtraDropdown(
   view: EditorView,
   closeAll: (except?: HTMLElement) => void
 ): HTMLElement {
@@ -370,32 +453,39 @@ function createHeadingDropdown(
   const menu = document.createElement('div')
   menu.className = 'wx-dropdown-menu'
 
-  const trigger = createIconButton(ICONS.heading, 'Headings', () => {
+  const trigger = document.createElement('button')
+  trigger.type = 'button'
+  trigger.className = 'wx-tb-btn wx-topbar-btn wx-float-caret-btn'
+  trigger.title = 'Small Caps & Clear formatting'
+  trigger.setAttribute('aria-label', 'More text styles')
+  trigger.innerHTML = ICONS.chevron
+
+  trigger.addEventListener('mousedown', (event) => {
+    event.preventDefault()
     const opening = !menu.classList.contains('wx-dropdown-open')
     closeAll(menu)
     menu.classList.toggle('wx-dropdown-open', opening)
   })
 
-  const headings: Array<{ label: string; cmd: string; size: string }> = [
-    { label: 'Section', cmd: '\\section{', size: '15px' },
-    { label: 'Subsection', cmd: '\\subsection{', size: '13.5px' },
-    { label: 'Subsubsection', cmd: '\\subsubsection{', size: '12.5px' },
-    { label: 'Paragraph', cmd: '\\paragraph{', size: '12px' },
-  ]
-
-  for (const h of headings) {
+  const addItem = (text: string, hint: string, onSelect: () => void) => {
     const item = document.createElement('button')
     item.type = 'button'
-    item.className = 'wx-dropdown-item'
-    item.style.fontSize = h.size
-    item.textContent = h.label
+    item.className = 'wx-float-menu-item'
+    item.innerHTML = `<span>${text}</span><span class="wx-float-menu-hint">${hint}</span>`
     item.addEventListener('mousedown', (event) => {
       event.preventDefault()
       menu.classList.remove('wx-dropdown-open')
-      wrapSelection(view, h.cmd, '}')
+      onSelect()
     })
     menu.appendChild(item)
   }
+
+  addItem('Small Caps', '\\textsc', () => wrapSelection(view, '\\textsc{', '}'))
+  addItem('Clear formatting', 'Reset', () => {
+    const cleared = computeClearFormatting(view.state)
+    if (cleared) view.dispatch(cleared)
+    view.focus()
+  })
 
   wrap.append(trigger, menu)
   return wrap
@@ -658,16 +748,30 @@ export function mountTopToolbar(
   })
 
   const pageSetup = createPageSetupDropdown(view, closeAll)
+  const blockStyle = createBlockStyleDropdown(view, closeAll)
 
   const boldBtn = createIconButton(ICONS.bold, 'Bold (Cmd/Ctrl+B)', () => wrapSelection(view, '\\textbf{', '}'))
   const italicBtn = createIconButton(ICONS.italic, 'Italic (Cmd/Ctrl+I)', () => wrapSelection(view, '\\textit{', '}'))
   const underlineBtn = createIconButton(ICONS.underline, 'Underline (\\underline)', () =>
     wrapSelection(view, '\\underline{', '}')
   )
+  const styleExtra = createStyleExtraDropdown(view, closeAll)
   const codeBtn = createIconButton(ICONS.code, 'Inline Code (Cmd/Ctrl+E)', () => wrapSelection(view, '\\texttt{', '}'))
   const inlineMathBtn = createIconButton(ICONS.inlineMath, 'Inline Math (Cmd/Ctrl+M)', () =>
     wrapSelection(view, '$', '$')
   )
+  const bulletListBtn = createIconButton(ICONS.bulletList, 'Bulleted List (itemize)', () =>
+    insertBlock(view, '\\begin{itemize}\n  \\item ', '\n\\end{itemize}\n')
+  )
+  const orderedListBtn = createIconButton(ICONS.orderedList, 'Numbered List (enumerate)', () =>
+    insertBlock(view, '\\begin{enumerate}\n  \\item ', '\n\\end{enumerate}\n')
+  )
+  const quoteBtn = createIconButton(ICONS.quote, 'Block Quote (quote)', () => {
+    const target = detectBlockStyle(view.state) === 'quote' ? 'body' : 'quote'
+    const change = computeBlockStyleChange(view.state, target)
+    if (change) view.dispatch(change)
+    view.focus()
+  })
   const citeBtn = createIconButton(ICONS.cite, 'Insert Citation (\\cite)', () => wrapSelection(view, '\\cite{', '}'))
   const refBtn = createIconButton(ICONS.ref, 'Insert Cross-Reference (\\ref)', () => wrapSelection(view, '\\ref{', '}'))
 
@@ -682,11 +786,19 @@ export function mountTopToolbar(
   ]
   const syncTopFormatButtons = () => {
     const state = view.state
+    blockStyle.sync()
     for (const { btn, prefix, suffix } of formatButtons) {
       const active = isFormatActive(state, prefix, suffix)
       btn.classList.toggle('wx-active', active)
       btn.setAttribute('aria-pressed', active ? 'true' : 'false')
     }
+    const activeEnv = detectListEnvironment(state)
+    bulletListBtn.classList.toggle('wx-active', activeEnv === 'itemize')
+    bulletListBtn.setAttribute('aria-pressed', activeEnv === 'itemize' ? 'true' : 'false')
+    orderedListBtn.classList.toggle('wx-active', activeEnv === 'enumerate')
+    orderedListBtn.setAttribute('aria-pressed', activeEnv === 'enumerate' ? 'true' : 'false')
+    quoteBtn.classList.toggle('wx-active', activeEnv === 'quote')
+    quoteBtn.setAttribute('aria-pressed', activeEnv === 'quote' ? 'true' : 'false')
   }
   document.addEventListener('writex-format-state', syncTopFormatButtons)
   syncTopFormatButtons()
@@ -696,24 +808,19 @@ export function mountTopToolbar(
     outlineBtn,
     pageSetup.element,
     createSep(),
-    createHeadingDropdown(view, closeAll),
+    blockStyle.element,
     boldBtn,
     italicBtn,
     underlineBtn,
+    styleExtra,
     codeBtn,
     createSep(),
     inlineMathBtn,
     createMathPaletteDropdown(view, ICONS.displayMath, closeAll),
     createSep(),
-    createIconButton(ICONS.bulletList, 'Bulleted List (itemize)', () =>
-      insertBlock(view, '\\begin{itemize}\n  \\item ', '\n\\end{itemize}\n')
-    ),
-    createIconButton(ICONS.orderedList, 'Numbered List (enumerate)', () =>
-      insertBlock(view, '\\begin{enumerate}\n  \\item ', '\n\\end{enumerate}\n')
-    ),
-    createIconButton(ICONS.quote, 'Block Quote (quote)', () =>
-      insertBlock(view, '\\begin{quote}\n  ', '\n\\end{quote}\n')
-    ),
+    bulletListBtn,
+    orderedListBtn,
+    quoteBtn,
     createTablePicker(view, closeAll),
     createSep(),
     citeBtn,

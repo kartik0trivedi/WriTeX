@@ -337,6 +337,9 @@ function mountEditor(
   }
   setCommentAction((view) => insertComment(view))
 
+  // Re-measure CM6 HeightMap once KaTeX/web fonts finish loading so click hit-testing stays exact
+  void document.fonts?.ready.then(() => editorView?.requestMeasure())
+
   const outlineEl = document.getElementById('writex-outline')
   outlineController = outlineEl ? new OutlineController(outlineEl, editorView) : null
 

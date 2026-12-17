@@ -22,6 +22,7 @@ export class PreambleWidget extends WidgetType {
 
   toDOM(view: EditorView): HTMLElement {
     const wrapper = document.createElement('div')
+    wrapper.className = 'wx-preamble-wrap'
 
     const button = document.createElement('button')
     button.type = 'button'

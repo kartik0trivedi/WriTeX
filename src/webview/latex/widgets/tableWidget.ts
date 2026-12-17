@@ -233,6 +233,9 @@ export class TableWidget extends WidgetType {
   }
 
   toDOM(view: EditorView): HTMLElement {
+    const wrap = document.createElement('div')
+    wrap.className = 'wx-block-wrap'
+
     const container = document.createElement('div')
     container.className = 'wx-table-card'
 
@@ -242,7 +245,8 @@ export class TableWidget extends WidgetType {
       pre.className = 'wx-table-fallback'
       pre.textContent = this.rawTabular
       container.appendChild(pre)
-      return container
+      wrap.appendChild(container)
+      return wrap
     }
 
     const table = document.createElement('table')
@@ -290,7 +294,8 @@ export class TableWidget extends WidgetType {
     })
 
     container.append(table, footer)
-    return container
+    wrap.appendChild(container)
+    return wrap
   }
 
   ignoreEvent(): boolean {

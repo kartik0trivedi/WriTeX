@@ -145,13 +145,19 @@ function buildDocIndex(
       if (ref.name === 'DisplayMathDollar' || ref.name === 'DisplayMathBracket') {
         if (ref.to - ref.from >= 4) {
           const inner = docText.slice(ref.from + 2, ref.to - 2)
-          const spansLines = docText.slice(ref.from, ref.to).includes('\n')
+          const startLine = state.doc.lineAt(ref.from)
+          const endLine = state.doc.lineAt(ref.to)
+          const spansLines = startLine.number !== endLine.number
+          const aloneOnLine =
+            !spansLines &&
+            docText.slice(startLine.from, ref.from).trim() === '' &&
+            docText.slice(ref.to, endLine.to).trim() === ''
           blockItems.push({
             kind: 'displayMath',
             from: ref.from,
             to: ref.to,
             tex: inner,
-            block: spansLines,
+            block: spansLines || aloneOnLine,
           })
         }
         return false
@@ -626,7 +632,7 @@ export function buildBlockDecorations(state: EditorState): DecorationSet {
     if (item.kind === 'displayMath') {
       ranges.push(
         Decoration.replace({
-          widget: new MathWidget(item.tex, true, macros, macroHash, item.from, item.to),
+          widget: new MathWidget(item.tex, item.block, macros, macroHash, item.from, item.to),
           block: item.block,
         }).range(item.from, item.to)
       )

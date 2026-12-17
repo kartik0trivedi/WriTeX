@@ -173,7 +173,7 @@ body[data-font='monospace'] {
 }
 
 .wx-letterhead-card {
-  margin: 0 0 18px;
+  margin: 12px 0 0;
   padding: 12px 16px;
   border-bottom: 1.5px solid var(--wx-border-subtle);
   text-align: center;
@@ -351,12 +351,25 @@ body[data-font='monospace'] {
   padding-left: 12px !important;
 }
 
-/* Widgets */
+/* Widgets: never put vertical margin on top-level block: true widget roots
+   (CM6 HeightMap measures getBoundingClientRect().height, which excludes margin). */
+.wx-preamble-wrap {
+  display: block;
+  margin: 0;
+  padding: 0 0 18px;
+}
+
+.wx-block-wrap {
+  display: block;
+  margin: 0;
+  padding: 14px 0;
+}
+
 .wx-preamble-pill {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  margin: 0 0 20px;
+  margin: 0;
   padding: 7px 14px;
   border-radius: 999px;
   border: 1px solid var(--wx-border-subtle);
@@ -392,12 +405,16 @@ body[data-font='monospace'] {
 
 .wx-math-display {
   display: block;
-  margin: 14px 0;
-  padding: 10px 12px;
+  margin: 0;
+  padding: 14px 12px;
   border-radius: 6px;
   text-align: center;
   overflow-x: auto;
   cursor: pointer;
+}
+
+.wx-math-display .katex-display {
+  margin: 0;
 }
 
 .wx-math-has-error {
@@ -454,7 +471,7 @@ body[data-font='monospace'] {
 }
 
 .wx-image-card {
-  margin: 16px 0;
+  margin: 0;
   border: 1px solid var(--wx-border-subtle);
   border-radius: 8px;
   overflow: hidden;
@@ -498,7 +515,7 @@ body[data-font='monospace'] {
 
 /* Visual LaTeX Table (tabular) card */
 .wx-table-card {
-  margin: 14px 0;
+  margin: 0;
   border: 1px solid var(--wx-border-subtle);
   border-radius: 6px;
   overflow-x: auto;

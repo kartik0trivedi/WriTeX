@@ -46,8 +46,14 @@ body[data-toolbar='false'] .writex-topbar {
 }
 
 .wx-topbar-btn.wx-active {
-  background: var(--vscode-toolbar-activeBackground, rgba(55, 148, 255, 0.22));
+  background: color-mix(in srgb, var(--wx-accent) 16%, transparent);
   color: var(--wx-accent);
+}
+
+.wx-topbar-block-btn {
+  padding: 0 7px 0 9px;
+  font-weight: 600;
+  gap: 4px;
 }
 
 .wx-icon {
