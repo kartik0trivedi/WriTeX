@@ -190,7 +190,7 @@
         "writex.review.authorName": {
           "type": "string",
           "default": "",
-          "description": "Your name for comments and suggested edits (changes package). Defaults to your system user name."
+          "description": "Your name for comments and suggested edits (changes package). Defaults to git config user.name, then your system user name."
         },
         "writex.review.authorId": {
           "type": "string",

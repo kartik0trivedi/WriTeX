@@ -1,4 +1,7 @@
+import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import { userInfo } from 'node:os'
+import * as path from 'node:path'
 import * as vscode from 'vscode'
 import type {
   EditorSettings,
@@ -12,20 +15,47 @@ import {
   lfOffsetToHostOffset,
   normalizeToLf,
 } from '../shared/textDiff'
-import { userInfo } from 'node:os'
 import { initialsOf } from '../shared/review'
 import { getStoredSelection, setStoredSelection } from './editorToggle'
 
-/** Review author from settings, falling back to the OS user name. */
+const gitAuthorCache = new Map<string, string>()
+
+function gitUserName(uri?: vscode.Uri): string {
+  const cwd =
+    (uri?.scheme === 'file' ? path.dirname(uri.fsPath) : undefined) ??
+    vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ??
+    ''
+  const cached = gitAuthorCache.get(cwd)
+  if (cached !== undefined) return cached
+
+  let found = ''
+  try {
+    found = execFileSync('git', ['config', 'user.name'], {
+      cwd: cwd || undefined,
+      encoding: 'utf8',
+      timeout: 500,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim()
+  } catch {
+    // git not installed, not configured, or timed out
+  }
+  gitAuthorCache.set(cwd, found)
+  return found
+}
+
+/** Review author: VS Code setting -> git config user.name -> OS username -> 'Me'. */
 export function reviewAuthor(uri?: vscode.Uri): { id: string; name: string } {
   const config = vscode.workspace.getConfiguration('writex', uri)
-  let fallback = 'Me'
+  let osFallback = 'Me'
   try {
-    fallback = userInfo().username || fallback
+    osFallback = userInfo().username || osFallback
   } catch {
     // userInfo can throw in restricted environments
   }
-  const name = config.get<string>('review.authorName', '').trim() || fallback
+  const name =
+    config.get<string>('review.authorName', '').trim() ||
+    gitUserName(uri) ||
+    osFallback
   const id = (config.get<string>('review.authorId', '').trim() || initialsOf(name)).replace(/[^A-Za-z0-9]/g, '') || 'ME'
   return { id, name }
 }

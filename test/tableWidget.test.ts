@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { formatCitationAuthorYear, formatCitationTooltip } from '../src/webview/latex/autocomplete'
-import { parseColSpec, parseTabular } from '../src/webview/latex/widgets/tableWidget'
+import {
+  computeAddColChange,
+  computeAddRowChange,
+  parseColSpec,
+  parseTabular,
+} from '../src/webview/latex/widgets/tableWidget'
 
 describe('Visual Table (tabular) parser', () => {
   it('parses column specs including vertical bars and p{width} columns', () => {
@@ -35,6 +40,39 @@ describe('Visual Table (tabular) parser', () => {
     expect(parsed?.rows[1].ruleBelow).toBe(true)
     expect(parsed?.rows[1].cells[1].raw).toBe('$0.42$')
     expect(parsed?.rows[1].cells[0].offset).toBeGreaterThan(100)
+
+    // Verify exact [from, to] cell spans slice out the exact editable text (including inside \multicolumn)
+    const mcCell = parsed!.rows[0].cells[1]
+    expect(raw.slice(mcCell.from - 100, mcCell.to - 100)).toBe('Estimates')
+    const valCell = parsed!.rows[1].cells[1]
+    expect(raw.slice(valCell.from - 100, valCell.to - 100)).toBe('$0.42$')
+  })
+
+  it('adds a row before \\bottomrule and adds a column losslessly', () => {
+    const raw = [
+      String.raw`\begin{tabular}{lr}`,
+      String.raw`  \toprule`,
+      String.raw`  Model & Score \\`,
+      String.raw`  \midrule`,
+      String.raw`  Base & 84.2 \\`,
+      String.raw`  \bottomrule`,
+      String.raw`\end{tabular}`,
+    ].join('\n')
+
+    const rowChange = computeAddRowChange(raw, 0)
+    expect(rowChange).not.toBeNull()
+    const withRow = raw.slice(0, rowChange!.from) + rowChange!.insert + raw.slice(rowChange!.to)
+    const parsedRow = parseTabular(withRow, 0)
+    expect(parsedRow?.rows).toHaveLength(3)
+    expect(withRow).toContain('\\bottomrule')
+
+    const colChange = computeAddColChange(raw, 0)
+    expect(colChange).not.toBeNull()
+    const withCol = raw.slice(0, colChange!.from) + colChange!.insert + raw.slice(colChange!.to)
+    const parsedCol = parseTabular(withCol, 0)
+    expect(parsedCol?.alignments).toEqual(['left', 'right', 'left'])
+    expect(parsedCol?.rows[0].cells).toHaveLength(3)
+    expect(parsedCol?.rows[1].cells).toHaveLength(3)
   })
 })
 
