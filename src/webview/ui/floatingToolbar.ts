@@ -312,6 +312,227 @@ export function wrapSelection(view: EditorView, prefix: string, suffix: string):
   return true
 }
 
+export type BlockStyle = 'body' | 'section' | 'subsection' | 'subsubsection' | 'quote'
+
+const BLOCK_STYLE_LABELS: Record<BlockStyle, string> = {
+  body: 'Body',
+  section: 'H1',
+  subsection: 'H2',
+  subsubsection: 'H3',
+  quote: 'Quote',
+}
+
+const HEADING_RE = /^(\s*)\\(section|subsection|subsubsection)(\*?)\{([\s\S]*)\}(\s*)$/
+
+/**
+ * Finds the innermost enclosing `\begin{env}...\end{env}` among `envNames` around `pos`.
+ */
+function findEnclosingEnv(
+  state: EditorState,
+  pos: number,
+  envNames: readonly string[]
+): { name: string; beginFrom: number; beginTo: number; endFrom: number; endTo: number } | null {
+  const doc = state.doc.toString()
+  const namesPattern = envNames.join('|')
+  const re = new RegExp(`\\\\(begin|end)\\{(${namesPattern})\\}`, 'g')
+  const stack: Array<{ name: string; beginFrom: number; beginTo: number }> = []
+  let match: RegExpExecArray | null
+  while ((match = re.exec(doc)) !== null) {
+    const kind = match[1]
+    const name = match[2]
+    const from = match.index
+    const to = match.index + match[0].length
+    if (kind === 'begin') {
+      stack.push({ name, beginFrom: from, beginTo: to })
+    } else if (stack.length > 0) {
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i].name === name) {
+          const opened = stack.splice(i, 1)[0]
+          if (opened.beginFrom <= pos && pos <= to) {
+            return {
+              name,
+              beginFrom: opened.beginFrom,
+              beginTo: opened.beginTo,
+              endFrom: from,
+              endTo: to,
+            }
+          }
+          break
+        }
+      }
+    }
+  }
+  return null
+}
+
+/** Detects the active block style (`Body`, `H1`, `H2`, `H3`, `Quote`) at the primary selection. */
+export function detectBlockStyle(state: EditorState): BlockStyle {
+  const { from } = state.selection.main
+  const lineText = state.doc.lineAt(from).text
+  const m = HEADING_RE.exec(lineText)
+  if (m) {
+    return m[2] as 'section' | 'subsection' | 'subsubsection'
+  }
+  if (findEnclosingEnv(state, from, ['quote', 'quotation'])) {
+    return 'quote'
+  }
+  return 'body'
+}
+
+/** Detects whether the primary selection sits inside a list or quote environment. */
+export function detectListEnvironment(state: EditorState): 'itemize' | 'enumerate' | 'quote' | null {
+  const env = findEnclosingEnv(state, state.selection.main.from, ['itemize', 'enumerate', 'quote', 'quotation'])
+  if (!env) return null
+  if (env.name === 'quotation') return 'quote'
+  return env.name as 'itemize' | 'enumerate' | 'quote'
+}
+
+/**
+ * Computes changes to switch the current line (or enclosing quote) to `target` block style.
+ */
+export function computeBlockStyleChange(
+  state: EditorState,
+  target: BlockStyle
+): {
+  changes: Array<{ from: number; to: number; insert: string }>
+  selection: { anchor: number; head: number }
+} | null {
+  const { from, to } = normalizeInlineRange(state, state.selection.main.from, state.selection.main.to)
+  const line = state.doc.lineAt(from)
+  const currentStyle = detectBlockStyle(state)
+  if (currentStyle === target) return null
+
+  // If leaving a quote environment to body/heading, unwrap \begin{quote}...\end{quote} first if it's a single-line quote
+  if (currentStyle === 'quote' && target !== 'quote') {
+    const env = findEnclosingEnv(state, from, ['quote', 'quotation'])
+    if (env) {
+      const beginLine = state.doc.lineAt(env.beginFrom)
+      const endLine = state.doc.lineAt(env.endTo)
+      const innerRaw = state.sliceDoc(beginLine.to + 1, endLine.from).trim()
+      const replacement = target === 'body' ? innerRaw : `\\${target}{${innerRaw}}`
+      const selStart = target === 'body' ? beginLine.from : beginLine.from + target.length + 2
+      return {
+        changes: [{ from: beginLine.from, to: endLine.to, insert: replacement }],
+        selection: { anchor: selStart, head: selStart + innerRaw.length },
+      }
+    }
+  }
+
+  // Strip any existing heading wrapper on this line
+  const headingMatch = HEADING_RE.exec(line.text)
+  const indent = headingMatch ? headingMatch[1] : ''
+  const content = headingMatch ? headingMatch[4] : line.text.trim()
+
+  if (target === 'quote') {
+    const quoteBody = content || state.sliceDoc(from, to)
+    const inserted = `\\begin{quote}\n  ${quoteBody}\n\\end{quote}`
+    const bodyStart = line.from + '\\begin{quote}\n  '.length
+    return {
+      changes: [{ from: line.from, to: line.to, insert: inserted }],
+      selection: { anchor: bodyStart, head: bodyStart + quoteBody.length },
+    }
+  }
+
+  if (target === 'body') {
+    const inserted = `${indent}${content}`
+    return {
+      changes: [{ from: line.from, to: line.to, insert: inserted }],
+      selection: { anchor: line.from + indent.length, head: line.from + inserted.length },
+    }
+  }
+
+  // Heading target (section / subsection / subsubsection)
+  const prefix = `\\${target}{`
+  const inserted = `${indent}${prefix}${content}}`
+  const textStart = line.from + indent.length + prefix.length
+  return {
+    changes: [{ from: line.from, to: line.to, insert: inserted }],
+    selection: { anchor: textStart, head: textStart + content.length },
+  }
+}
+
+const CLEARABLE_INLINE_COMMANDS = [
+  '\\textbf{',
+  '\\textit{',
+  '\\emph{',
+  '\\underline{',
+  '\\texttt{',
+  '\\textsc{',
+] as const
+
+/**
+ * Strips all inline formatting wrappers (`\textbf`, `\textit`, `\emph`, `\underline`,
+ * `\texttt`, `\textsc`) enclosing or nested inside the current selection.
+ */
+export function computeClearFormatting(state: EditorState): {
+  changes: Array<{ from: number; to: number; insert: string }>
+  selection: { anchor: number; head: number }
+} | null {
+  let working = state
+  let changed = false
+
+  // 1. Iteratively unwrap enclosing inline formatting commands around the selection
+  for (let guard = 0; guard < 12; guard++) {
+    let found = false
+    for (const prefix of CLEARABLE_INLINE_COMMANDS) {
+      if (isFormatActive(working, prefix, '}')) {
+        const step = computeWrapToggle(working, prefix, '}')
+        working = working.update(step).state
+        changed = true
+        found = true
+        break
+      }
+    }
+    if (!found) break
+  }
+
+  // 2. Also strip any inline formatting commands nested *inside* the selected text
+  const { from, to } = normalizeInlineRange(working, working.selection.main.from, working.selection.main.to)
+  if (to > from) {
+    let inner = working.sliceDoc(from, to)
+    let stripped = inner
+    const innerRe = /\\(?:textbf|textit|emph|underline|texttt|textsc)\{([^{}]*)\}/g
+    for (let pass = 0; pass < 8; pass++) {
+      const next = stripped.replace(innerRe, '$1')
+      if (next === stripped) break
+      stripped = next
+    }
+    if (stripped !== inner) {
+      working = working.update({
+        changes: { from, to, insert: stripped },
+        selection: { anchor: from, head: from + stripped.length },
+      }).state
+      changed = true
+    }
+  }
+
+  if (!changed) return null
+  return {
+    changes: [{ from: 0, to: state.doc.length, insert: working.doc.toString() }],
+    selection: {
+      anchor: working.selection.main.anchor,
+      head: working.selection.main.head,
+    },
+  }
+}
+
+function insertEnvBlock(view: EditorView, before: string, after: string): void {
+  const { from, to } = normalizeInlineRange(view.state, view.state.selection.main.from, view.state.selection.main.to)
+  const selected = view.state.sliceDoc(from, to)
+  const needsLeadingNewline = from > 0 && view.state.sliceDoc(from - 1, from) !== '\n'
+  const prefix = (needsLeadingNewline ? '\n' : '') + before
+  const insert = `${prefix}${selected}${after}`
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: {
+      anchor: from + prefix.length,
+      head: from + prefix.length + selected.length,
+    },
+    scrollIntoView: true,
+  })
+  view.focus()
+}
+
 export const formattingKeymap = keymap.of([
   { key: 'Mod-b', run: (view) => wrapSelection(view, '\\textbf{', '}') },
   { key: 'Mod-i', run: (view) => wrapSelection(view, '\\textit{', '}') },
@@ -319,24 +540,27 @@ export const formattingKeymap = keymap.of([
   { key: 'Mod-e', run: (view) => wrapSelection(view, '\\texttt{', '}') },
 ])
 
-interface ToolbarAction {
-  label: string
-  title: string
-  prefix: string
-  suffix: string
-  style?: string
+// Crisp 15x15 monochrome SVG icons matching the pill floating bar aesthetic
+const FLOAT_ICONS = {
+  chevron:
+    '<svg class="wx-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5 6 7.5 9 4.5"/></svg>',
+  bold:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 3h4a2.5 2.5 0 0 1 0 5h-4V3zm0 5h4.5a2.5 2.5 0 0 1 0 5H4.5V8z"/></svg>',
+  italic:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6.5 3h5M4.5 13h5M9.5 3l-3 10"/></svg>',
+  underline:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4.5 3v4.5a3.5 3.5 0 0 0 7 0V3M3.5 13.5h9"/></svg>',
+  code:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 3.5c-1.2 0-1.5.7-1.5 1.8v1.4c0 .7-.4 1.3-1 1.3.6 0 1 .6 1 1.3v1.4c0 1.1.3 1.8 1.5 1.8M10.5 3.5c1.2 0 1.5.7 1.5 1.8v1.4c0 .7.4 1.3 1 1.3-.6 0-1 .6-1 1.3v1.4c0 1.1-.3 1.8-1.5 1.8"/></svg>',
+  math:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 3.5h-7L9 8l-4.5 4.5h7"/></svg>',
+  list:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2.5 3.5h1v2.5M2.5 6h1.5M2.5 10.5h1.5l-1.5 2h1.5M6.5 4.5h7M6.5 8.5h7M6.5 12h7"/></svg>',
+  link:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><path d="M6.5 9.5a2.8 2.8 0 0 0 4 0l2-2a2.8 2.8 0 0 0-4-4l-1 1"/><path d="M9.5 6.5a2.8 2.8 0 0 0-4 0l-2 2a2.8 2.8 0 0 0 4 4l1-1"/></svg>',
+  comment:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M2.8 4.2A2.2 2.2 0 0 1 5 2h6a2.2 2.2 0 0 1 2.2 2.2v5.1A2.2 2.2 0 0 1 11 11.5H6.5L3.3 14v-2.5h-.1A2.2 2.2 0 0 1 2.8 9.3V4.2z"/></svg>',
 }
-
-const ACTIONS: ToolbarAction[] = [
-  { label: 'B', title: 'Bold (\\textbf)', prefix: '\\textbf{', suffix: '}', style: 'font-weight:700' },
-  { label: 'I', title: 'Italic (\\textit)', prefix: '\\textit{', suffix: '}', style: 'font-style:italic' },
-  { label: 'Code', title: 'Monospace (\\texttt)', prefix: '\\texttt{', suffix: '}' },
-  { label: 'Math', title: 'Inline Math ($...$)', prefix: '$', suffix: '$' },
-  { label: 'H1', title: 'Section (\\section)', prefix: '\\section{', suffix: '}' },
-  { label: 'H2', title: 'Subsection (\\subsection)', prefix: '\\subsection{', suffix: '}' },
-  { label: 'Cite', title: 'Citation (\\cite)', prefix: '\\cite{', suffix: '}' },
-  { label: 'Link', title: 'Hyperlink (\\href)', prefix: '\\href{https://}{', suffix: '}' },
-]
 
 let commentAction: ((view: EditorView) => void) | null = null
 
@@ -349,7 +573,15 @@ export function floatingToolbarExtension(): Extension {
   return ViewPlugin.fromClass(
     class {
       readonly dom: HTMLDivElement
-      private readonly actionButtons: Array<{ action: ToolbarAction; btn: HTMLButtonElement }> = []
+      private readonly openMenus = new Set<HTMLElement>()
+      private readonly blockLabel: HTMLSpanElement
+      private readonly blockBtn: HTMLButtonElement
+      private readonly blockItems: Array<{ style: BlockStyle; btn: HTMLButtonElement }> = []
+      private readonly formatButtons: Array<{ prefix: string; suffix: string; btn: HTMLButtonElement }> = []
+      private readonly listTrigger: HTMLButtonElement
+      private readonly listItems: Array<{ env: 'itemize' | 'enumerate' | 'quote'; btn: HTMLButtonElement }> = []
+      private readonly linkTrigger: HTMLButtonElement
+      private readonly onDocMouseDown: (e: MouseEvent) => void
 
       constructor(private readonly view: EditorView) {
         this.dom = document.createElement('div')
@@ -357,50 +589,263 @@ export function floatingToolbarExtension(): Extension {
         this.dom.setAttribute('role', 'toolbar')
         this.dom.setAttribute('aria-label', 'Formatting toolbar')
 
-        ACTIONS.forEach((action, idx) => {
-          if (idx === 3 || idx === 4) {
-            const sep = document.createElement('span')
-            sep.className = 'wx-tb-sep'
-            this.dom.appendChild(sep)
+        const closeMenus = (except?: HTMLElement) => {
+          for (const menu of this.openMenus) {
+            if (menu !== except) menu.classList.remove('wx-float-menu-open')
           }
+        }
+
+        const createDropdown = (
+          trigger: HTMLButtonElement,
+          menu: HTMLDivElement
+        ): HTMLDivElement => {
+          const wrap = document.createElement('div')
+          wrap.className = 'wx-float-dropdown'
+          this.openMenus.add(menu)
+          trigger.addEventListener('mousedown', (event) => {
+            event.preventDefault()
+            const opening = !menu.classList.contains('wx-float-menu-open')
+            closeMenus(menu)
+            menu.classList.toggle('wx-float-menu-open', opening)
+          })
+          wrap.append(trigger, menu)
+          return wrap
+        }
+
+        const createMenuItem = (
+          label: string,
+          hint: string,
+          onSelect: () => void,
+          extraClass?: string
+        ): HTMLButtonElement => {
+          const item = document.createElement('button')
+          item.type = 'button'
+          item.className = extraClass ? `wx-float-menu-item ${extraClass}` : 'wx-float-menu-item'
+          item.innerHTML = `<span>${label}</span><span class="wx-float-menu-hint">${hint}</span>`
+          item.addEventListener('mousedown', (event) => {
+            event.preventDefault()
+            closeMenus()
+            onSelect()
+          })
+          return item
+        }
+
+        const createSep = () => {
+          const sep = document.createElement('span')
+          sep.className = 'wx-tb-sep'
+          return sep
+        }
+
+        const createIconBtn = (
+          svg: string,
+          title: string,
+          onClick: () => void
+        ): HTMLButtonElement => {
           const btn = document.createElement('button')
           btn.type = 'button'
-          btn.className = 'wx-tb-btn'
-          btn.textContent = action.label
-          btn.title = action.title
+          btn.className = 'wx-tb-btn wx-float-icon-btn'
+          btn.title = title
+          btn.setAttribute('aria-label', title)
           btn.setAttribute('aria-pressed', 'false')
-          if (action.style) btn.setAttribute('style', action.style)
+          btn.innerHTML = `<span class="wx-icon">${svg}</span>`
           btn.addEventListener('mousedown', (event) => {
             event.preventDefault()
-            wrapSelection(this.view, action.prefix, action.suffix)
+            closeMenus()
+            onClick()
           })
-          this.actionButtons.push({ action, btn })
-          this.dom.appendChild(btn)
-        })
+          return btn
+        }
 
-        const sep = document.createElement('span')
-        sep.className = 'wx-tb-sep'
-        const comment = document.createElement('button')
-        comment.type = 'button'
-        comment.className = 'wx-tb-btn'
-        comment.textContent = 'Comment'
-        comment.title = 'Comment on the selection (changes package \\highlight)'
-        comment.addEventListener('mousedown', (event) => {
-          event.preventDefault()
-          commentAction?.(this.view)
-        })
-        this.dom.append(sep, comment)
+        // --- Zone 1: Block Style + Inline Typography ---
+        this.blockBtn = document.createElement('button')
+        this.blockBtn.type = 'button'
+        this.blockBtn.className = 'wx-tb-btn wx-float-block-btn'
+        this.blockBtn.title = 'Block style (Body, Heading, Quote)'
+        this.blockLabel = document.createElement('span')
+        this.blockLabel.textContent = 'Body'
+        this.blockBtn.append(this.blockLabel)
+        this.blockBtn.insertAdjacentHTML('beforeend', FLOAT_ICONS.chevron)
 
+        const blockMenu = document.createElement('div')
+        blockMenu.className = 'wx-float-menu'
+        const blockChoices: Array<{ style: BlockStyle; label: string; hint: string; cls?: string }> = [
+          { style: 'body', label: 'Body', hint: 'Normal' },
+          { style: 'section', label: 'Heading 1', hint: '\\section', cls: 'wx-menu-h1' },
+          { style: 'subsection', label: 'Heading 2', hint: '\\subsection', cls: 'wx-menu-h2' },
+          { style: 'subsubsection', label: 'Heading 3', hint: '\\subsubsection', cls: 'wx-menu-h3' },
+          { style: 'quote', label: 'Quote', hint: 'quote', cls: 'wx-menu-quote' },
+        ]
+        for (const choice of blockChoices) {
+          const item = createMenuItem(
+            choice.label,
+            choice.hint,
+            () => {
+              const change = computeBlockStyleChange(this.view.state, choice.style)
+              if (change) {
+                this.view.dispatch(change)
+              }
+              this.view.focus()
+            },
+            choice.cls
+          )
+          this.blockItems.push({ style: choice.style, btn: item })
+          blockMenu.appendChild(item)
+        }
+        const blockDropdown = createDropdown(this.blockBtn, blockMenu)
+
+        const boldBtn = createIconBtn(FLOAT_ICONS.bold, 'Bold (Cmd/Ctrl+B)', () =>
+          wrapSelection(this.view, '\\textbf{', '}')
+        )
+        const italicBtn = createIconBtn(FLOAT_ICONS.italic, 'Italic (Cmd/Ctrl+I)', () =>
+          wrapSelection(this.view, '\\textit{', '}')
+        )
+        const underlineBtn = createIconBtn(FLOAT_ICONS.underline, 'Underline (\\underline)', () =>
+          wrapSelection(this.view, '\\underline{', '}')
+        )
+
+        // Small chevron next to U for Small Caps & Clear Formatting
+        const styleExtraBtn = document.createElement('button')
+        styleExtraBtn.type = 'button'
+        styleExtraBtn.className = 'wx-tb-btn wx-float-caret-btn'
+        styleExtraBtn.title = 'More text styles & clear formatting'
+        styleExtraBtn.setAttribute('aria-label', 'More text styles')
+        styleExtraBtn.innerHTML = FLOAT_ICONS.chevron
+        const styleExtraMenu = document.createElement('div')
+        styleExtraMenu.className = 'wx-float-menu'
+        styleExtraMenu.append(
+          createMenuItem('Small Caps', '\\textsc', () => wrapSelection(this.view, '\\textsc{', '}')),
+          createMenuItem('Clear formatting', 'Reset', () => {
+            const cleared = computeClearFormatting(this.view.state)
+            if (cleared) this.view.dispatch(cleared)
+            this.view.focus()
+          })
+        )
+        const styleExtraDropdown = createDropdown(styleExtraBtn, styleExtraMenu)
+
+        const codeBtn = createIconBtn(FLOAT_ICONS.code, 'Inline Code (Cmd/Ctrl+E)', () =>
+          wrapSelection(this.view, '\\texttt{', '}')
+        )
+        const mathBtn = createIconBtn(FLOAT_ICONS.math, 'Inline Math (Cmd/Ctrl+M)', () =>
+          wrapSelection(this.view, '$', '$')
+        )
+
+        this.formatButtons.push(
+          { prefix: '\\textbf{', suffix: '}', btn: boldBtn },
+          { prefix: '\\textit{', suffix: '}', btn: italicBtn },
+          { prefix: '\\underline{', suffix: '}', btn: underlineBtn },
+          { prefix: '\\texttt{', suffix: '}', btn: codeBtn },
+          { prefix: '$', suffix: '$', btn: mathBtn }
+        )
+
+        // --- Zone 2: Lists / Quote + Links / Citations ---
+        this.listTrigger = document.createElement('button')
+        this.listTrigger.type = 'button'
+        this.listTrigger.className = 'wx-tb-btn wx-float-combo-btn'
+        this.listTrigger.title = 'Lists & Quote'
+        this.listTrigger.setAttribute('aria-label', 'Lists and Quote')
+        this.listTrigger.innerHTML = `<span class="wx-icon">${FLOAT_ICONS.list}</span>${FLOAT_ICONS.chevron}`
+
+        const listMenu = document.createElement('div')
+        listMenu.className = 'wx-float-menu'
+        const bulletItem = createMenuItem('Bulleted List', 'itemize', () =>
+          insertEnvBlock(this.view, '\\begin{itemize}\n  \\item ', '\n\\end{itemize}')
+        )
+        const enumItem = createMenuItem('Numbered List', 'enumerate', () =>
+          insertEnvBlock(this.view, '\\begin{enumerate}\n  \\item ', '\n\\end{enumerate}')
+        )
+        const quoteItem = createMenuItem('Block Quote', 'quote', () => {
+          const change = computeBlockStyleChange(this.view.state, 'quote')
+          if (change) this.view.dispatch(change)
+          this.view.focus()
+        })
+        this.listItems.push(
+          { env: 'itemize', btn: bulletItem },
+          { env: 'enumerate', btn: enumItem },
+          { env: 'quote', btn: quoteItem }
+        )
+        listMenu.append(bulletItem, enumItem, quoteItem)
+        const listDropdown = createDropdown(this.listTrigger, listMenu)
+
+        this.linkTrigger = document.createElement('button')
+        this.linkTrigger.type = 'button'
+        this.linkTrigger.className = 'wx-tb-btn wx-float-combo-btn'
+        this.linkTrigger.title = 'Link, Citation, or Cross-Reference'
+        this.linkTrigger.setAttribute('aria-label', 'Link, Citation, or Reference')
+        this.linkTrigger.innerHTML = `<span class="wx-icon">${FLOAT_ICONS.link}</span>${FLOAT_ICONS.chevron}`
+
+        const linkMenu = document.createElement('div')
+        linkMenu.className = 'wx-float-menu'
+        linkMenu.append(
+          createMenuItem('Citation', '\\cite', () => wrapSelection(this.view, '\\cite{', '}')),
+          createMenuItem('Cross-Ref', '\\ref', () => wrapSelection(this.view, '\\ref{', '}')),
+          createMenuItem('Hyperlink', '\\href', () => wrapSelection(this.view, '\\href{https://}{', '}'))
+        )
+        const linkDropdown = createDropdown(this.linkTrigger, linkMenu)
+
+        // --- Zone 3: Review / Comment ---
+        const commentBtn = createIconBtn(
+          FLOAT_ICONS.comment,
+          'Add Comment (changes package \\highlight)',
+          () => commentAction?.(this.view)
+        )
+
+        this.dom.append(
+          blockDropdown,
+          boldBtn,
+          italicBtn,
+          underlineBtn,
+          styleExtraDropdown,
+          codeBtn,
+          mathBtn,
+          createSep(),
+          listDropdown,
+          linkDropdown,
+          createSep(),
+          commentBtn
+        )
+
+        this.onDocMouseDown = (event: MouseEvent) => {
+          if (!this.dom.contains(event.target as Node)) {
+            closeMenus()
+          }
+        }
+        document.addEventListener('mousedown', this.onDocMouseDown)
         document.body.appendChild(this.dom)
       }
 
       private syncActiveStates(): void {
         const state = this.view.state
-        for (const { action, btn } of this.actionButtons) {
-          const active = isFormatActive(state, action.prefix, action.suffix)
+
+        // Block style label & active item
+        const blockStyle = detectBlockStyle(state)
+        this.blockLabel.textContent = BLOCK_STYLE_LABELS[blockStyle]
+        this.blockBtn.classList.toggle('wx-active', blockStyle !== 'body')
+        for (const { style, btn } of this.blockItems) {
+          btn.classList.toggle('wx-active', style === blockStyle)
+        }
+
+        // Inline format toggles
+        for (const { prefix, suffix, btn } of this.formatButtons) {
+          const active = isFormatActive(state, prefix, suffix)
           btn.classList.toggle('wx-active', active)
           btn.setAttribute('aria-pressed', active ? 'true' : 'false')
         }
+
+        // List / quote indicator
+        const activeEnv = detectListEnvironment(state)
+        this.listTrigger.classList.toggle('wx-active', activeEnv !== null)
+        for (const { env, btn } of this.listItems) {
+          btn.classList.toggle('wx-active', env === activeEnv)
+        }
+
+        // Link / cite / ref indicator
+        const linkActive =
+          isFormatActive(state, '\\cite{', '}') ||
+          isFormatActive(state, '\\ref{', '}') ||
+          isFormatActive(state, '\\eqref{', '}') ||
+          isFormatActive(state, '\\href{https://}{', '}')
+        this.linkTrigger.classList.toggle('wx-active', linkActive)
+
         document.dispatchEvent(new CustomEvent('writex-format-state'))
       }
 
@@ -418,10 +863,17 @@ export function floatingToolbarExtension(): Extension {
         }
       }
 
+      private hideToolbar() {
+        this.dom.classList.remove('wx-visible')
+        for (const menu of this.openMenus) {
+          menu.classList.remove('wx-float-menu-open')
+        }
+      }
+
       private scheduleReposition() {
         const sel = this.view.state.selection.main
         if (sel.empty || !this.view.hasFocus) {
-          this.dom.classList.remove('wx-visible')
+          this.hideToolbar()
           return
         }
 
@@ -436,18 +888,18 @@ export function floatingToolbarExtension(): Extension {
           },
           write: (coords) => {
             if (!coords) {
-              this.dom.classList.remove('wx-visible')
+              this.hideToolbar()
               return
             }
             const midX = (coords.startCoords.left + coords.endCoords.right) / 2
             const topY = Math.min(coords.startCoords.top, coords.endCoords.top)
 
-            const toolbarHalf = Math.max(120, this.dom.offsetWidth / 2 + 12)
+            const toolbarHalf = Math.max(140, this.dom.offsetWidth / 2 + 12)
             const clampedX = Math.max(
               toolbarHalf,
               Math.min(window.innerWidth - toolbarHalf, midX)
             )
-            const clampedY = Math.max(48, topY)
+            const clampedY = Math.max(52, topY)
 
             this.dom.style.left = `${clampedX}px`
             this.dom.style.top = `${clampedY}px`
@@ -457,6 +909,7 @@ export function floatingToolbarExtension(): Extension {
       }
 
       destroy() {
+        document.removeEventListener('mousedown', this.onDocMouseDown)
         this.dom.remove()
       }
     }

@@ -465,22 +465,22 @@ body[data-toolbar='false'] .writex-topbar {
   opacity: 1;
 }
 
-/* Floating selection toolbar */
+/* Floating selection toolbar (modern pill layout) */
 .wx-floating-toolbar {
   position: fixed;
   z-index: 1000;
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 4px;
-  border-radius: 8px;
+  padding: 4px 6px;
+  border-radius: 999px;
   background: var(--vscode-editorWidget-background, #252526);
-  border: 1px solid var(--vscode-editorWidget-border, rgba(128, 128, 128, 0.35));
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--vscode-editorWidget-border, rgba(128, 128, 128, 0.28));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22), 0 1px 3px rgba(0, 0, 0, 0.12);
   font-family: var(--wx-sans-font);
   opacity: 0;
   pointer-events: none;
-  transform: translate(-50%, -100%) translateY(-8px);
+  transform: translate(-50%, -100%) translateY(-10px);
   transition: opacity 110ms ease;
 }
 
@@ -496,30 +496,153 @@ body[data-toolbar='false'] .writex-topbar {
   color: var(--vscode-editorWidget-foreground, var(--vscode-editor-foreground, #d4d4d4));
   font-family: inherit;
   font-size: 12.5px;
-  font-weight: 600;
+  font-weight: 500;
   min-width: 28px;
-  height: 26px;
-  padding: 0 8px;
+  height: 28px;
+  padding: 0 7px;
   border-radius: 5px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 3px;
+  transition: background 90ms ease, color 90ms ease;
+}
+
+.wx-floating-toolbar .wx-tb-btn {
+  border-radius: 999px;
 }
 
 .wx-tb-btn:hover {
-  background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.22));
+  background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.16));
 }
 
 .wx-tb-btn.wx-active {
-  background: var(--vscode-toolbar-activeBackground, rgba(55, 148, 255, 0.22));
+  background: color-mix(in srgb, var(--wx-accent) 16%, transparent);
   color: var(--wx-accent);
+}
+
+.wx-float-icon-btn {
+  width: 28px;
+  padding: 0;
+}
+
+.wx-float-block-btn {
+  padding: 0 8px 0 10px;
+  font-weight: 600;
+  gap: 4px;
+}
+
+.wx-float-combo-btn {
+  padding: 0 7px;
+  gap: 3px;
+}
+
+.wx-float-caret-btn {
+  min-width: 18px;
+  width: 18px;
+  padding: 0;
+  margin-left: -3px;
+  opacity: 0.72;
+}
+
+.wx-float-caret-btn:hover {
+  opacity: 1;
+}
+
+.wx-chevron {
+  width: 10px;
+  height: 10px;
+  opacity: 0.7;
+  flex-shrink: 0;
+}
+
+.wx-float-dropdown {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.wx-float-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1050;
+  min-width: 162px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--vscode-menu-background, var(--vscode-editorWidget-background, #252526));
+  border: 1px solid var(--vscode-menu-border, var(--vscode-editorWidget-border, rgba(128, 128, 128, 0.3)));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  display: none;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.wx-float-menu.wx-float-menu-open {
+  display: flex;
+}
+
+.wx-float-menu-item {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--vscode-menu-foreground, var(--vscode-editor-foreground, #d4d4d4));
+  font-family: var(--wx-sans-font);
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 6px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.wx-float-menu-item:hover {
+  background: var(--vscode-menu-selectionBackground, var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.2)));
+  color: var(--vscode-menu-selectionForeground, inherit);
+}
+
+.wx-float-menu-item.wx-active {
+  background: color-mix(in srgb, var(--wx-accent) 14%, transparent);
+  color: var(--wx-accent);
+  font-weight: 600;
+}
+
+.wx-float-menu-hint {
+  font-family: var(--wx-mono-font);
+  font-size: 10.5px;
+  opacity: 0.6;
+}
+
+.wx-menu-h1 {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.wx-menu-h2 {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.wx-menu-h3 {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.wx-menu-quote {
+  font-style: italic;
 }
 
 .wx-tb-sep {
   width: 1px;
   height: 16px;
-  margin: 0 3px;
+  margin: 0 4px;
   background: var(--wx-border-subtle);
 }
 

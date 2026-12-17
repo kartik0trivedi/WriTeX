@@ -1,6 +1,13 @@
 import { EditorState } from '@codemirror/state'
 import { describe, expect, it } from 'vitest'
-import { computeWrapToggle, isFormatActive } from '../src/webview/ui/floatingToolbar'
+import {
+  computeBlockStyleChange,
+  computeClearFormatting,
+  computeWrapToggle,
+  detectBlockStyle,
+  detectListEnvironment,
+  isFormatActive,
+} from '../src/webview/ui/floatingToolbar'
 
 function applyToggle(state: EditorState, prefix: string, suffix: string): EditorState {
   const { changes, selection } = computeWrapToggle(state, prefix, suffix)
@@ -100,5 +107,48 @@ describe('Reactive formatting toggles', () => {
     expect(isFormatActive(mathState, '$', '$')).toBe(true)
     const unwrappedMath = applyToggle(mathState, '$', '$')
     expect(unwrappedMath.doc.toString()).toBe('\\emph{italic} and x + 1')
+  })
+
+  it('detects and switches block styles (Body, H1, H2, Quote)', () => {
+    let state = EditorState.create({
+      doc: 'Introduction',
+      selection: { anchor: 0, head: 'Introduction'.length },
+    })
+    expect(detectBlockStyle(state)).toBe('body')
+
+    const toH1 = computeBlockStyleChange(state, 'section')
+    expect(toH1).not.toBeNull()
+    state = state.update(toH1!).state
+    expect(state.doc.toString()).toBe('\\section{Introduction}')
+    expect(detectBlockStyle(state)).toBe('section')
+
+    const toH2 = computeBlockStyleChange(state, 'subsection')
+    state = state.update(toH2!).state
+    expect(state.doc.toString()).toBe('\\subsection{Introduction}')
+    expect(detectBlockStyle(state)).toBe('subsection')
+
+    const toBody = computeBlockStyleChange(state, 'body')
+    state = state.update(toBody!).state
+    expect(state.doc.toString()).toBe('Introduction')
+    expect(detectBlockStyle(state)).toBe('body')
+
+    const toQuote = computeBlockStyleChange(state, 'quote')
+    state = state.update(toQuote!).state
+    expect(state.doc.toString()).toBe('\\begin{quote}\n  Introduction\n\\end{quote}')
+    expect(detectBlockStyle(state)).toBe('quote')
+    expect(detectListEnvironment(state)).toBe('quote')
+  })
+
+  it('clears nested inline formatting in one click', () => {
+    const doc = 'Before \\textit{\\textbf{\\underline{Edsger}}} after'
+    const start = doc.indexOf('Edsger')
+    const state = EditorState.create({
+      doc,
+      selection: { anchor: start, head: start + 'Edsger'.length },
+    })
+    const cleared = computeClearFormatting(state)
+    expect(cleared).not.toBeNull()
+    const next = state.update(cleared!).state
+    expect(next.doc.toString()).toBe('Before Edsger after')
   })
 })
