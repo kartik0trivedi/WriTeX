@@ -25,6 +25,7 @@ import {
   wrapSelection,
 } from './floatingToolbar'
 import { createMathPaletteDropdown } from './mathPalette'
+import { populateRefPickerMenu } from './refPicker'
 
 export interface TopToolbarCallbacks {
   onToggleOutline: () => boolean
@@ -655,6 +656,33 @@ function createLinkPopover(
   return wrap
 }
 
+function createRefPickerDropdown(
+  view: EditorView,
+  closeAll: (except?: HTMLElement) => void
+): { element: HTMLElement; trigger: HTMLButtonElement } {
+  const wrap = document.createElement('div')
+  wrap.className = 'wx-dropdown'
+
+  const menu = document.createElement('div')
+  menu.className = 'wx-dropdown-menu wx-popover wx-ref-popover'
+
+  const trigger = createIconButton(
+    ICONS.ref,
+    'Cross-Reference (\\ref / \\eqref) & Add Label (\\label)',
+    () => {
+      const opening = !menu.classList.contains('wx-dropdown-open')
+      closeAll(menu)
+      if (opening) {
+        populateRefPickerMenu(menu, view, () => menu.classList.remove('wx-dropdown-open'))
+      }
+      menu.classList.toggle('wx-dropdown-open', opening)
+    }
+  )
+
+  wrap.append(trigger, menu)
+  return { element: wrap, trigger }
+}
+
 export function mountTopToolbar(
   container: HTMLElement,
   view: EditorView,
@@ -773,7 +801,8 @@ export function mountTopToolbar(
     view.focus()
   })
   const citeBtn = createIconButton(ICONS.cite, 'Insert Citation (\\cite)', () => wrapSelection(view, '\\cite{', '}'))
-  const refBtn = createIconButton(ICONS.ref, 'Insert Cross-Reference (\\ref)', () => wrapSelection(view, '\\ref{', '}'))
+  const refPicker = createRefPickerDropdown(view, closeAll)
+  const refBtn = refPicker.trigger
 
   const formatButtons: Array<{ btn: HTMLButtonElement; prefix: string; suffix: string }> = [
     { btn: boldBtn, prefix: '\\textbf{', suffix: '}' },
@@ -782,7 +811,6 @@ export function mountTopToolbar(
     { btn: codeBtn, prefix: '\\texttt{', suffix: '}' },
     { btn: inlineMathBtn, prefix: '$', suffix: '$' },
     { btn: citeBtn, prefix: '\\cite{', suffix: '}' },
-    { btn: refBtn, prefix: '\\ref{', suffix: '}' },
   ]
   const syncTopFormatButtons = () => {
     const state = view.state
@@ -792,6 +820,12 @@ export function mountTopToolbar(
       btn.classList.toggle('wx-active', active)
       btn.setAttribute('aria-pressed', active ? 'true' : 'false')
     }
+    const refActive =
+      isFormatActive(state, '\\ref{', '}') ||
+      isFormatActive(state, '\\eqref{', '}') ||
+      isFormatActive(state, '\\label{', '}')
+    refBtn.classList.toggle('wx-active', refActive)
+    refBtn.setAttribute('aria-pressed', refActive ? 'true' : 'false')
     const activeEnv = detectListEnvironment(state)
     bulletListBtn.classList.toggle('wx-active', activeEnv === 'itemize')
     bulletListBtn.setAttribute('aria-pressed', activeEnv === 'itemize' ? 'true' : 'false')
@@ -825,7 +859,7 @@ export function mountTopToolbar(
     createSep(),
     citeBtn,
     zoteroBtn,
-    refBtn,
+    refPicker.element,
     createLinkPopover(view, closeAll),
     imageBtn,
     createSep(),

@@ -1,5 +1,6 @@
 import type { EditorState, Extension } from '@codemirror/state'
 import { EditorView, ViewPlugin, type ViewUpdate, keymap } from '@codemirror/view'
+import { populateRefPickerMenu } from './refPicker'
 
 export interface WrapperSpan {
   openFrom: number
@@ -556,6 +557,8 @@ const FLOAT_ICONS = {
     '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 3.5h-7L9 8l-4.5 4.5h7"/></svg>',
   list:
     '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2.5 3.5h1v2.5M2.5 6h1.5M2.5 10.5h1.5l-1.5 2h1.5M6.5 4.5h7M6.5 8.5h7M6.5 12h7"/></svg>',
+  ref:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 3v10M10.5 3v10M3 6h10M3 10h10"/></svg>',
   link:
     '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"><path d="M6.5 9.5a2.8 2.8 0 0 0 4 0l2-2a2.8 2.8 0 0 0-4-4l-1 1"/><path d="M9.5 6.5a2.8 2.8 0 0 0-4 0l-2 2a2.8 2.8 0 0 0 4 4l1-1"/></svg>',
   comment:
@@ -580,6 +583,7 @@ export function floatingToolbarExtension(): Extension {
       private readonly formatButtons: Array<{ prefix: string; suffix: string; btn: HTMLButtonElement }> = []
       private readonly listTrigger: HTMLButtonElement
       private readonly listItems: Array<{ env: 'itemize' | 'enumerate' | 'quote'; btn: HTMLButtonElement }> = []
+      private readonly refTrigger: HTMLButtonElement
       private readonly linkTrigger: HTMLButtonElement
       private readonly onDocMouseDown: (e: MouseEvent) => void
 
@@ -766,18 +770,40 @@ export function floatingToolbarExtension(): Extension {
         listMenu.append(bulletItem, enumItem, quoteItem)
         const listDropdown = createDropdown(this.listTrigger, listMenu)
 
+        this.refTrigger = document.createElement('button')
+        this.refTrigger.type = 'button'
+        this.refTrigger.className = 'wx-tb-btn wx-float-combo-btn'
+        this.refTrigger.title = 'Cross-Reference (\\ref / \\eqref) & Add Label (\\label)'
+        this.refTrigger.setAttribute('aria-label', 'Cross-Reference and Label')
+        this.refTrigger.innerHTML = `<span class="wx-icon">${FLOAT_ICONS.ref}</span>${FLOAT_ICONS.chevron}`
+
+        const refMenu = document.createElement('div')
+        refMenu.className = 'wx-float-menu wx-ref-popover'
+        const refWrap = document.createElement('div')
+        refWrap.className = 'wx-float-dropdown'
+        this.openMenus.add(refMenu)
+        this.refTrigger.addEventListener('mousedown', (event) => {
+          event.preventDefault()
+          const opening = !refMenu.classList.contains('wx-float-menu-open')
+          closeMenus(refMenu)
+          if (opening) {
+            populateRefPickerMenu(refMenu, this.view, () => closeMenus())
+          }
+          refMenu.classList.toggle('wx-float-menu-open', opening)
+        })
+        refWrap.append(this.refTrigger, refMenu)
+
         this.linkTrigger = document.createElement('button')
         this.linkTrigger.type = 'button'
         this.linkTrigger.className = 'wx-tb-btn wx-float-combo-btn'
-        this.linkTrigger.title = 'Link, Citation, or Cross-Reference'
-        this.linkTrigger.setAttribute('aria-label', 'Link, Citation, or Reference')
+        this.linkTrigger.title = 'Citation or Hyperlink'
+        this.linkTrigger.setAttribute('aria-label', 'Citation or Hyperlink')
         this.linkTrigger.innerHTML = `<span class="wx-icon">${FLOAT_ICONS.link}</span>${FLOAT_ICONS.chevron}`
 
         const linkMenu = document.createElement('div')
         linkMenu.className = 'wx-float-menu'
         linkMenu.append(
           createMenuItem('Citation', '\\cite', () => wrapSelection(this.view, '\\cite{', '}')),
-          createMenuItem('Cross-Ref', '\\ref', () => wrapSelection(this.view, '\\ref{', '}')),
           createMenuItem('Hyperlink', '\\href', () => wrapSelection(this.view, '\\href{https://}{', '}'))
         )
         const linkDropdown = createDropdown(this.linkTrigger, linkMenu)
@@ -799,6 +825,7 @@ export function floatingToolbarExtension(): Extension {
           mathBtn,
           createSep(),
           listDropdown,
+          refWrap,
           linkDropdown,
           createSep(),
           commentBtn
@@ -838,11 +865,16 @@ export function floatingToolbarExtension(): Extension {
           btn.classList.toggle('wx-active', env === activeEnv)
         }
 
-        // Link / cite / ref indicator
-        const linkActive =
-          isFormatActive(state, '\\cite{', '}') ||
+        // Ref / Label indicator
+        const refActive =
           isFormatActive(state, '\\ref{', '}') ||
           isFormatActive(state, '\\eqref{', '}') ||
+          isFormatActive(state, '\\label{', '}')
+        this.refTrigger.classList.toggle('wx-active', refActive)
+
+        // Link / Cite indicator
+        const linkActive =
+          isFormatActive(state, '\\cite{', '}') ||
           isFormatActive(state, '\\href{https://}{', '}')
         this.linkTrigger.classList.toggle('wx-active', linkActive)
 
@@ -872,7 +904,8 @@ export function floatingToolbarExtension(): Extension {
 
       private scheduleReposition() {
         const sel = this.view.state.selection.main
-        if (sel.empty || !this.view.hasFocus) {
+        const focusInside = this.dom.contains(document.activeElement)
+        if (sel.empty || (!this.view.hasFocus && !focusInside)) {
           this.hideToolbar()
           return
         }
@@ -880,7 +913,7 @@ export function floatingToolbarExtension(): Extension {
         this.view.requestMeasure({
           read: (view) => {
             const current = view.state.selection.main
-            if (current.empty || !view.hasFocus) return null
+            if (current.empty || (!view.hasFocus && !this.dom.contains(document.activeElement))) return null
             const startCoords = view.coordsAtPos(current.from)
             const endCoords = view.coordsAtPos(current.to)
             if (!startCoords || !endCoords) return null

@@ -6,6 +6,11 @@ import {
   latexCompletionSource,
   setWorkspaceCompletions,
 } from '../src/webview/latex/autocomplete'
+import {
+  collectAvailableLabels,
+  formatRefSnippet,
+  suggestLabelKey,
+} from '../src/webview/ui/refPicker'
 
 describe('BibTeX & label indexing + autocomplete', () => {
   it('parses BibTeX entries with nested braces, quotes, and bare years', () => {
@@ -98,5 +103,29 @@ describe('BibTeX & label indexing + autocomplete', () => {
     expect(refRes).not.toBeNull()
     expect(refRes?.from).toBe(refDoc.length - 3)
     expect(refRes?.options.map((o) => o.label)).toContain('eq:energy')
+  })
+
+  it('collects live labels, formats \\eqref vs \\ref, and suggests contextual label keys', () => {
+    const tex = [
+      String.raw`\section{Methods Overview}`,
+      String.raw`\label{sec:methods}`,
+      String.raw`\begin{equation}`,
+      String.raw`  y = mx + b \label{eq:line}`,
+      String.raw`\end{equation}`,
+      String.raw`\begin{table}`,
+      String.raw`  \caption{Summary Results}`,
+      String.raw`\end{table}`,
+    ].join('\n')
+
+    const labels = collectAvailableLabels(tex, [])
+    expect(labels.map((l) => l.key)).toEqual(['sec:methods', 'eq:line'])
+    expect(formatRefSnippet(labels[0])).toBe('\\ref{sec:methods}')
+    expect(formatRefSnippet(labels[1])).toBe('\\eqref{eq:line}')
+
+    const secPos = tex.indexOf('Methods Overview')
+    expect(suggestLabelKey(tex, secPos, secPos)).toBe('sec:methods-overview')
+
+    const capPos = tex.indexOf('Summary Results')
+    expect(suggestLabelKey(tex, capPos, capPos)).toBe('tab:summary-results')
   })
 })

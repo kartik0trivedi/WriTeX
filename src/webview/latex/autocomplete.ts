@@ -33,6 +33,10 @@ export function getLabelByKey(key: string): LabelEntry | undefined {
   return labelMap.get(key.trim())
 }
 
+export function getWorkspaceLabels(): readonly LabelEntry[] {
+  return cachedLabels
+}
+
 function extractSurname(rawAuthor: string): string {
   const cleaned = rawAuthor.replace(/[{}]/g, '').trim()
   if (!cleaned) return ''
