@@ -11,7 +11,11 @@ Claude outputs/
 # Scratch folder for trying LaTeX files in WriTeX (never committed)
 sandbox/
 
-# LaTeX build artifacts
+# LaTeX build artifacts & local example/test documents
+examples/
+*.tex
+*.bib
+*.pdf
 *.aux
 *.log
 *.out
@@ -21,4 +25,9 @@ sandbox/
 *.bbl
 *.blg
 *.toc
+*.lof
+*.lot
+*.nav
+*.snm
+*.vrb
 *.xdv
