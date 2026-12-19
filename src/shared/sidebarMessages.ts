@@ -42,6 +42,8 @@ export type ZoteroStatus = 'unknown' | 'ready' | 'offline'
 export interface SidebarEditorState {
   fileName: string
   report?: LayoutReport
+  /** True when the active tab is a joined WriTeX Live Guest session. */
+  isGuest?: boolean
 }
 
 export type HostToSidebarMessage =

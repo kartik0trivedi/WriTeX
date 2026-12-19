@@ -11,6 +11,11 @@ export function activate(context: vscode.ExtensionContext): void {
   const liveSessions = new LiveSessionManager(context)
   setLiveSessionSafetyHook((uri) => liveSessions.getHostedFilesForSafetyScan(uri))
   liveSessions.setStateListener((state) => sidebar.setLiveState(state))
+  liveSessions.setGuestPanelBridge({
+    registerGuestPanel: (panel, fileName) => sidebar.registerGuestPanel(panel, fileName),
+    updateGuestPanelFile: (panel, fileName) => sidebar.updateGuestPanelFile(panel, fileName),
+    observeGuestMessage: (panel, msg) => sidebar.observeEditorMessage(panel, msg),
+  })
   sidebar.setLiveActionHandler((action, peerId, file) => void liveSessions.runLiveAction(action, peerId, file))
 
   context.subscriptions.push(

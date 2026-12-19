@@ -51,7 +51,8 @@ const VALID_ROLES = new Set<CommandVisualRole>([
 ])
 
 interface PanelEntry {
-  document: vscode.TextDocument
+  document?: vscode.TextDocument
+  guestFileName?: string
   report?: LayoutReport
 }
 
@@ -156,9 +157,41 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
       if (this.active === panel) {
         this.active = undefined
         this.pushState()
-        this.post({ type: 'liveState', state: this.liveState })
       }
     })
+  }
+
+  /** Registers a joined Live Guest panel so the sidebar shows Review & Layout for it. */
+  registerGuestPanel(panel: vscode.WebviewPanel, fileName: string): vscode.Disposable {
+    this.panels.set(panel, { guestFileName: fileName })
+    if (panel.active) this.setActive(panel)
+
+    const viewState = panel.onDidChangeViewState((event) => {
+      if (event.webviewPanel.active) this.setActive(event.webviewPanel)
+      else if (this.active === event.webviewPanel) {
+        this.active = undefined
+        this.pushState()
+      }
+    })
+
+    return new vscode.Disposable(() => {
+      viewState.dispose()
+      this.panels.delete(panel)
+      if (this.active === panel) {
+        this.active = undefined
+        this.pushState()
+      }
+    })
+  }
+
+  updateGuestPanelFile(panel: vscode.WebviewPanel, fileName: string): void {
+    const entry = this.panels.get(panel)
+    if (!entry) return
+    entry.guestFileName = fileName
+    entry.report = undefined
+    if (this.active === panel) {
+      this.pushState()
+    }
   }
 
   /** Called for every message a visual editor sends to the host. */
@@ -178,23 +211,31 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
         entry.report = message.report
         if (panel === this.active) {
           this.post({ type: 'report', report: message.report })
-          this.scheduleProjectRefresh(first ? 0 : 800)
+          if (entry.document) this.scheduleProjectRefresh(first ? 0 : 800)
         }
-        const reveal = this.pendingReveal.get(entry.document.uri.fsPath)
-        if (reveal !== undefined) {
-          this.pendingReveal.delete(entry.document.uri.fsPath)
-          void panel.webview.postMessage({ type: 'revealOffset', from: reveal } satisfies HostToWebviewMessage)
+        if (entry.document) {
+          const reveal = this.pendingReveal.get(entry.document.uri.fsPath)
+          if (reveal !== undefined) {
+            this.pendingReveal.delete(entry.document.uri.fsPath)
+            void panel.webview.postMessage({ type: 'revealOffset', from: reveal } satisfies HostToWebviewMessage)
+          }
         }
         break
       }
       case 'openInclude':
-        void this.openInclude(entry.document, message.command, message.target)
+        if (entry.document) {
+          void this.openInclude(entry.document, message.command, message.target)
+        }
         break
       case 'ensureReviewSetup':
-        void this.ensureReviewSetup(entry.document)
+        if (entry.document) {
+          void this.ensureReviewSetup(entry.document)
+        }
         break
       case 'insertCitation':
-        void this.insertCitation(panel)
+        if (entry.document) {
+          void this.insertCitation(panel)
+        }
         break
       case 'selection':
         if (entry.report) entry.report = { ...entry.report, cursor: message.head }
@@ -210,8 +251,11 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
     if (this.active === panel) return
     this.active = panel
     this.pushState()
-    void this.refreshGrammar()
-    this.scheduleProjectRefresh(0)
+    const entry = this.panels.get(panel)
+    if (entry?.document) {
+      void this.refreshGrammar()
+      this.scheduleProjectRefresh(0)
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -227,7 +271,7 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
 
   private async refreshProject(): Promise<ProjectData | null> {
     const entry = this.active ? this.panels.get(this.active) : undefined
-    if (!entry) {
+    if (!entry || !entry.document) {
       this.project = null
       return null
     }
@@ -243,7 +287,7 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
 
   private panelFor(filePath: string): vscode.WebviewPanel | undefined {
     for (const [panel, entry] of this.panels) {
-      if (entry.document.uri.fsPath === filePath) return panel
+      if (entry.document?.uri.fsPath === filePath) return panel
     }
     return undefined
   }
@@ -482,22 +526,33 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
     if (!this.view) return
     const entry = this.active ? this.panels.get(this.active) : undefined
     const activeText = vscode.window.activeTextEditor?.document
+    const isGuest = Boolean(entry && !entry.document)
     this.post({
       type: 'state',
       editor: entry
-        ? { fileName: path.basename(entry.document.uri.fsPath), report: entry.report }
+        ? {
+            fileName: entry.document
+              ? path.basename(entry.document.uri.fsPath)
+              : (entry.guestFileName ?? 'Live Session'),
+            report: entry.report,
+            isGuest,
+          }
         : null,
       sourceEditorOpen: !entry && Boolean(activeText?.uri.fsPath.toLowerCase().endsWith('.tex')),
       markers: this.markers,
       grammar: this.grammar,
     })
-    this.post({ type: 'project', project: entry ? (this.project?.sidebar ?? null) : null })
+    this.post({ type: 'liveState', state: this.liveState })
+    this.post({
+      type: 'project',
+      project: entry && entry.document ? (this.project?.sidebar ?? null) : null,
+    })
     this.post({ type: 'zotero', status: this.zotero })
   }
 
   private async refreshGrammar(): Promise<void> {
     const entry = this.active ? this.panels.get(this.active) : undefined
-    if (!entry) return
+    if (!entry || !entry.document) return
     try {
       const { sources } = await collectGrammarForDocument(entry.document)
       this.grammar = sources
@@ -629,7 +684,7 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
 
   private rulesFolder(): string | undefined {
     const entry = this.active ? this.panels.get(this.active) : undefined
-    if (!entry) {
+    if (!entry || !entry.document) {
       const folder = vscode.workspace.workspaceFolders?.[0]
       return folder ? path.join(folder.uri.fsPath, '.writex') : undefined
     }

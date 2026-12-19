@@ -78,6 +78,7 @@ const ui: UiState = {
 let liveState: LiveSessionState = { mode: 'idle' }
 
 let fileName: string | null = null
+let isGuestEditor = false
 let sourceEditorOpen = false
 let report: LayoutReport | undefined
 let markers: MarkerState = { enabled: true, hidden: [] }
@@ -975,7 +976,7 @@ function renderCollaborate(): HTMLElement {
       'div',
       { class: 'wx-row' },
       h('span', { class: 'wx-grow wx-accent wx-ellipsis', title: guestLabel }, guestLabel),
-      h('span', { class: 'wx-dim' }, liveState.role === 'suggest' ? 'Suggest' : 'Editor')
+      h('span', { class: 'wx-dim' }, liveState.role === 'suggest' ? 'Suggest Only' : 'Editor')
     ),
     h(
       'div',
@@ -987,6 +988,26 @@ function renderCollaborate(): HTMLElement {
       )
     )
   )
+  if (liveState.peers.length > 0) {
+    const list = h('div', { class: 'wx-list' })
+    for (const peer of liveState.peers) {
+      list.append(
+        h(
+          'div',
+          { class: 'wx-row' },
+          h('span', {
+            class: 'wx-peer-dot',
+            style: `background:${PEER_COLORS[peer.color % PEER_COLORS.length]}`,
+          }),
+          h('span', { class: 'wx-grow wx-ellipsis' }, `${peer.name} [${peer.authorId}]`),
+          peer.activeFile
+            ? h('span', { class: 'wx-dim wx-mono' }, peer.activeFile.split('/').pop() ?? peer.activeFile)
+            : null
+        )
+      )
+    }
+    body.append(list)
+  }
   const filesEl = renderLiveFilesList(liveState.files, liveState.activeFile, liveState.peers)
   if (filesEl) body.append(filesEl)
   return body
@@ -1021,108 +1042,147 @@ function render(): void {
   )
 
   if (!fileName) {
-    root.append(
-      collabSection,
-      h(
-        'div',
-        { class: 'wx-empty' },
+    if (liveState.mode === 'guest') {
+      root.append(
+        collabSection,
         h(
-          'p',
-          {},
-          sourceEditorOpen
-            ? 'This .tex file is open as plain text.'
-            : 'Open a .tex file in the WriTeX visual editor to see its commands and layout here.'
-        ),
-        sourceEditorOpen
-          ? h('button', { class: 'wx-primary', onClick: () => send({ type: 'openVisualEditor' }) }, 'Open in Visual Editor')
-          : null
+          'div',
+          { class: 'wx-empty' },
+          h('p', {}, 'Focus the WriTeX Live tab to view Review comments and Layout for this session.')
+        )
       )
-    )
+    } else {
+      root.append(
+        collabSection,
+        h(
+          'div',
+          { class: 'wx-empty' },
+          h(
+            'p',
+            {},
+            sourceEditorOpen
+              ? 'This .tex file is open as plain text.'
+              : 'Open a .tex file in the WriTeX visual editor to see its commands and layout here.'
+          ),
+          sourceEditorOpen
+            ? h('button', { class: 'wx-primary', onClick: () => send({ type: 'openVisualEditor' }) }, 'Open in Visual Editor')
+            : null
+        )
+      )
+    }
     root.scrollTop = rootScrollTop
     return
   }
 
   const layoutCount = report?.scan.items.length ?? 0
   const editInfo = renderEdit()
-
   const reviewCount = report?.review.length ?? 0
-  root.append(
-    collabSection,
-    h(
-      'section',
-      { class: 'wx-pane' },
-      paneHeader(
-        'Project',
-        ui.projectOpen,
-        () => {
-          ui.projectOpen = !ui.projectOpen
-          persist()
-          render()
-        },
-        project ? h('span', { class: 'wx-dim wx-header-extra wx-ellipsis' }, project.rootLabel) : null
-      ),
-      ui.projectOpen ? h('div', { class: 'wx-scroll wx-scroll-project' }, renderProject()) : null
-    ),
-    h(
-      'section',
-      { class: 'wx-pane' },
-      paneHeader('Commands', ui.commandsOpen, () => {
-        ui.commandsOpen = !ui.commandsOpen
+  const isSuggestLocked = liveState.mode === 'guest' && liveState.role === 'suggest'
+
+  const reviewSection = h(
+    'section',
+    { class: 'wx-pane' },
+    paneHeader(
+      'Review',
+      ui.reviewOpen,
+      () => {
+        ui.reviewOpen = !ui.reviewOpen
         persist()
         render()
-      }),
-      ui.commandsOpen ? renderCommands() : null
+      },
+      report?.suggesting
+        ? h('span', { class: 'wx-accent wx-header-extra' }, 'Suggesting')
+        : reviewCount
+          ? h('span', { class: 'wx-dim wx-header-extra' }, `${reviewCount}`)
+          : null
     ),
-    h(
-      'section',
-      { class: 'wx-pane' },
-      paneHeader(
-        'Review',
-        ui.reviewOpen,
-        () => {
-          ui.reviewOpen = !ui.reviewOpen
-          persist()
-          render()
-        },
-        report?.suggesting
-          ? h('span', { class: 'wx-accent wx-header-extra' }, 'Suggesting')
-          : reviewCount
-            ? h('span', { class: 'wx-dim wx-header-extra' }, `${reviewCount}`)
-            : null
-      ),
-      ui.reviewOpen ? h('div', { class: 'wx-scroll wx-scroll-review' }, renderReview()) : null
-    ),
-    h(
-      'section',
-      { class: `wx-pane${ui.layoutOpen ? ' wx-pane-grow' : ''}` },
-      paneHeader(
-        'Layout',
-        ui.layoutOpen,
-        () => {
-          ui.layoutOpen = !ui.layoutOpen
-          persist()
-          render()
-        },
-        h('span', { class: 'wx-dim wx-header-extra' }, `${layoutCount} command${layoutCount === 1 ? '' : 's'}`)
-      ),
-      ui.layoutOpen ? h('div', { class: 'wx-scroll' }, renderLayout()) : null
-    ),
-    h(
-      'section',
-      { class: 'wx-pane wx-pane-edit' },
-      paneHeader(
-        editInfo.title ? `Edit · ${editInfo.title}` : 'Edit',
-        ui.editOpen,
-        () => {
-          ui.editOpen = !ui.editOpen
-          persist()
-          render()
-        },
-        editInfo.detail ? h('span', { class: 'wx-accent wx-mono wx-header-extra' }, editInfo.detail) : null
-      ),
-      ui.editOpen ? h('div', { class: 'wx-scroll' }, editInfo.body) : null
-    )
+    ui.reviewOpen ? h('div', { class: 'wx-scroll wx-scroll-review' }, renderReview()) : null
   )
+
+  const layoutSection = h(
+    'section',
+    { class: `wx-pane${ui.layoutOpen ? ' wx-pane-grow' : ''}` },
+    paneHeader(
+      'Layout',
+      ui.layoutOpen,
+      () => {
+        ui.layoutOpen = !ui.layoutOpen
+        persist()
+        render()
+      },
+      h('span', { class: 'wx-dim wx-header-extra' }, `${layoutCount} command${layoutCount === 1 ? '' : 's'}`)
+    ),
+    ui.layoutOpen ? h('div', { class: 'wx-scroll' }, renderLayout()) : null
+  )
+
+  if (isGuestEditor) {
+    root.append(collabSection, reviewSection, layoutSection)
+    if (!isSuggestLocked) {
+      root.append(
+        h(
+          'section',
+          { class: 'wx-pane wx-pane-edit' },
+          paneHeader(
+            editInfo.title ? `Edit · ${editInfo.title}` : 'Edit',
+            ui.editOpen,
+            () => {
+              ui.editOpen = !ui.editOpen
+              persist()
+              render()
+            },
+            editInfo.detail ? h('span', { class: 'wx-accent wx-mono wx-header-extra' }, editInfo.detail) : null
+          ),
+          ui.editOpen ? h('div', { class: 'wx-scroll' }, editInfo.body) : null
+        )
+      )
+    }
+  } else {
+    root.append(
+      collabSection,
+      h(
+        'section',
+        { class: 'wx-pane' },
+        paneHeader(
+          'Project',
+          ui.projectOpen,
+          () => {
+            ui.projectOpen = !ui.projectOpen
+            persist()
+            render()
+          },
+          project ? h('span', { class: 'wx-dim wx-header-extra wx-ellipsis' }, project.rootLabel) : null
+        ),
+        ui.projectOpen ? h('div', { class: 'wx-scroll wx-scroll-project' }, renderProject()) : null
+      ),
+      h(
+        'section',
+        { class: 'wx-pane' },
+        paneHeader('Commands', ui.commandsOpen, () => {
+          ui.commandsOpen = !ui.commandsOpen
+          persist()
+          render()
+        }),
+        ui.commandsOpen ? renderCommands() : null
+      ),
+      reviewSection,
+      layoutSection,
+      h(
+        'section',
+        { class: 'wx-pane wx-pane-edit' },
+        paneHeader(
+          editInfo.title ? `Edit · ${editInfo.title}` : 'Edit',
+          ui.editOpen,
+          () => {
+            ui.editOpen = !ui.editOpen
+            persist()
+            render()
+          },
+          editInfo.detail ? h('span', { class: 'wx-accent wx-mono wx-header-extra' }, editInfo.detail) : null
+        ),
+        ui.editOpen ? h('div', { class: 'wx-scroll' }, editInfo.body) : null
+      )
+    )
+  }
 
   root.querySelectorAll('.wx-scroll').forEach((el, i) => {
     if (scrollTops[i] !== undefined) el.scrollTop = scrollTops[i]
@@ -1143,6 +1203,7 @@ window.addEventListener('message', (event: MessageEvent<HostToSidebarMessage>) =
     case 'state':
       if ((message.editor?.fileName ?? null) !== fileName) selection = null
       fileName = message.editor?.fileName ?? null
+      isGuestEditor = Boolean(message.editor?.isGuest)
       sourceEditorOpen = message.sourceEditorOpen
       markers = message.markers
       grammar = message.grammar
@@ -1403,13 +1464,16 @@ function renderReview(): HTMLElement {
   const marks = report.review
   const suggestions = marks.filter((m) => m.kind === 'added' || m.kind === 'deleted' || m.kind === 'replaced')
   const notes = marks.filter((m) => m.kind === 'comment' || m.kind === 'highlight')
+  const suggestLocked = liveState.mode === 'guest' && liveState.role === 'suggest'
 
   body.append(
     h(
       'div',
       { class: 'wx-row' },
       h('span', { class: 'wx-grow' }, 'Suggest edits (track changes)'),
-      toggle(report.suggesting, 'Suggest edits', (next) => send({ type: 'setSuggesting', on: next }))
+      suggestLocked
+        ? h('span', { class: 'wx-dim' }, 'Locked by host')
+        : toggle(report.suggesting, 'Suggest edits', (next) => send({ type: 'setSuggesting', on: next }))
     )
   )
   if (marks.length === 0) {
@@ -1428,8 +1492,8 @@ function renderReview(): HTMLElement {
       'div',
       { class: 'wx-row' },
       h('span', { class: 'wx-grow wx-dim' }, `${suggestions.length} suggestion${suggestions.length === 1 ? '' : 's'} · ${notes.length} comment${notes.length === 1 ? '' : 's'}`),
-      suggestions.length ? link('Accept all', () => edit(resolveAll(suggestions, true))) : null,
-      suggestions.length ? link('Reject all', () => edit(resolveAll(suggestions, false))) : null
+      !suggestLocked && suggestions.length ? link('Accept all', () => edit(resolveAll(suggestions, true))) : null,
+      !suggestLocked && suggestions.length ? link('Reject all', () => edit(resolveAll(suggestions, false))) : null
     )
   )
 
@@ -1452,10 +1516,12 @@ function renderReview(): HTMLElement {
           h('span', { class: 'wx-grow wx-review-text' }, reviewSnippet(mark)),
           h('span', { class: 'wx-dim wx-num' }, `L${mark.line}`)
         ),
-        isNote
-          ? h('button', { class: 'wx-icon-btn', title: 'Resolve (remove the comment)', 'aria-label': 'Resolve comment', onClick: () => edit([acceptMark(mark)]) }, '✓')
-          : h('button', { class: 'wx-icon-btn wx-ok', title: 'Accept', 'aria-label': 'Accept change', onClick: () => edit([acceptMark(mark)]) }, '✓'),
-        isNote
+        suggestLocked
+          ? null
+          : isNote
+            ? h('button', { class: 'wx-icon-btn', title: 'Resolve (remove the comment)', 'aria-label': 'Resolve comment', onClick: () => edit([acceptMark(mark)]) }, '✓')
+            : h('button', { class: 'wx-icon-btn wx-ok', title: 'Accept', 'aria-label': 'Accept change', onClick: () => edit([acceptMark(mark)]) }, '✓'),
+        suggestLocked || isNote
           ? null
           : h('button', { class: 'wx-icon-btn wx-no', title: 'Reject', 'aria-label': 'Reject change', onClick: () => edit([rejectMark(mark)]) }, '✕')
       )

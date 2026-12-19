@@ -44,9 +44,22 @@ export class LiveSessionManager implements vscode.Disposable {
   constructor(private readonly context: vscode.ExtensionContext) {}
 
   private onStateChanged: ((state: LiveSessionState) => void) | null = null
+  private guestPanelBridge: {
+    registerGuestPanel: (panel: vscode.WebviewPanel, fileName: string) => vscode.Disposable
+    updateGuestPanelFile: (panel: vscode.WebviewPanel, fileName: string) => void
+    observeGuestMessage: (panel: vscode.WebviewPanel, message: WebviewToHostMessage) => void
+  } | null = null
 
   setStateListener(fn: (state: LiveSessionState) => void): void {
     this.onStateChanged = fn
+  }
+
+  setGuestPanelBridge(bridge: {
+    registerGuestPanel: (panel: vscode.WebviewPanel, fileName: string) => vscode.Disposable
+    updateGuestPanelFile: (panel: vscode.WebviewPanel, fileName: string) => void
+    observeGuestMessage: (panel: vscode.WebviewPanel, message: WebviewToHostMessage) => void
+  }): void {
+    this.guestPanelBridge = bridge
   }
 
   async runLiveAction(
@@ -92,6 +105,7 @@ export class LiveSessionManager implements vscode.Disposable {
       this.guestDocText = this.guestClient.getFileText(relPath)
       this.guestVersion += 1
       this.guestPanel.title = `WriTeX Live: ${relPath}`
+      this.guestPanelBridge?.updateGuestPanelFile(this.guestPanel, relPath)
       const settings = readWritexSettings()
       settings.reviewAuthor = { id: info.assignedAuthorId, name: info.assignedName }
       void this.guestPanel.webview.postMessage({
@@ -152,14 +166,32 @@ export class LiveSessionManager implements vscode.Disposable {
     }
   }
 
+  private activeHostedUri(): vscode.Uri | undefined {
+    for (const entry of this.panelsByUri.values()) {
+      if (entry.panel.active && this.relPathForHostUri(entry.document.uri) !== null) {
+        return entry.document.uri
+      }
+    }
+    return this.hostDocUri ?? undefined
+  }
+
   registerPanel(panel: vscode.WebviewPanel, document: vscode.TextDocument): vscode.Disposable {
     const key = document.uri.toString()
     this.panelsByUri.set(key, { panel, document })
-    if (this.hostDocUri?.toString() === key) {
-      this.hostPanel = panel
+    if (this.relPathForHostUri(document.uri) !== null) {
+      if (this.hostDocUri?.toString() === key) this.hostPanel = panel
       void this.pushHostState()
     }
+    const viewState = panel.onDidChangeViewState((event) => {
+      if (!event.webviewPanel.active) return
+      const rel = this.relPathForHostUri(document.uri)
+      if (rel !== null) {
+        this.hostServer?.broadcastHostAwareness(0, 0, rel)
+        void this.pushHostState()
+      }
+    })
     return new vscode.Disposable(() => {
+      viewState.dispose()
       if (this.panelsByUri.get(key)?.panel === panel) {
         this.panelsByUri.delete(key)
       }
@@ -602,7 +634,7 @@ export class LiveSessionManager implements vscode.Disposable {
   }
 
   private async pushHostState(): Promise<void> {
-    const state = this.getActiveLiveState(this.hostDocUri ?? undefined)
+    const state = this.getActiveLiveState(this.activeHostedUri())
     this.onStateChanged?.(state)
     for (const entry of this.panelsByUri.values()) {
       const rel = this.relPathForHostUri(entry.document.uri)
@@ -725,8 +757,10 @@ export class LiveSessionManager implements vscode.Disposable {
       )
       this.guestPanel = panel
       panel.webview.html = buildEditorWebviewHtml(this.context.extensionUri, panel.webview)
+      const sidebarReg = this.guestPanelBridge?.registerGuestPanel(panel, admitted.entryFile)
 
       panel.webview.onDidReceiveMessage((msg: WebviewToHostMessage) => {
+        this.guestPanelBridge?.observeGuestMessage(panel, msg)
         if (msg.type === 'ready') {
           const settings = readWritexSettings()
           settings.reviewAuthor = { id: admitted.assignedAuthorId, name: admitted.assignedName }
@@ -784,6 +818,7 @@ export class LiveSessionManager implements vscode.Disposable {
       })
 
       panel.onDidDispose(() => {
+        sidebarReg?.dispose()
         if (this.guestPanel === panel) {
           this.guestPanel = null
           this.guestClient?.disconnect()
@@ -801,11 +836,11 @@ export class LiveSessionManager implements vscode.Disposable {
   async stopSession(): Promise<void> {
     if (this.hostServer) {
       const server = this.hostServer
-      const panel = this.hostPanel
+      const panels = Array.from(this.panelsByUri.values()).map((e) => e.panel)
       this.cleanupHostRefs()
       const { stats, coAuthoredBy } = await server.stop()
       this.onStateChanged?.({ mode: 'idle' })
-      if (panel) {
+      for (const panel of panels) {
         void panel.webview.postMessage({
           type: 'liveState',
           state: { mode: 'idle' },
