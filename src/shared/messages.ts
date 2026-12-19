@@ -4,6 +4,13 @@ import type { StyleRulePack } from './styleRules'
 
 export type FontFamilySetting = 'serif' | 'sans-serif' | 'monospace'
 
+export interface EditorCapabilities {
+  zotero?: boolean
+  sourceToggle?: boolean
+  imageUpload?: boolean
+  buildPdf?: boolean
+}
+
 export interface EditorSettings {
   fontFamily: FontFamilySetting
   pageMaxWidth: number
@@ -11,6 +18,8 @@ export interface EditorSettings {
   showToolbar: boolean
   /** Author used for review marks (`changes` package id and display name). */
   reviewAuthor: { id: string; name: string }
+  /** Optional host capabilities (all default to `true` in local VS Code). */
+  capabilities?: EditorCapabilities
 }
 
 export interface TextChange {
@@ -63,6 +72,41 @@ export interface LayoutReport {
   suggesting: boolean
 }
 
+export interface LiveSessionPeer {
+  peerId: string
+  authorId: string
+  name: string
+  role: 'editor' | 'suggest'
+  color: number
+  /** Active relative file path this peer is currently viewing (in Folder mode). */
+  activeFile?: string
+}
+
+export type LiveSessionState =
+  | { mode: 'idle' }
+  | {
+      mode: 'hosting'
+      fileName: string
+      joinCode: string
+      lanMode: boolean
+      peers: LiveSessionPeer[]
+      scope?: 'file' | 'folder'
+      folderName?: string
+      files?: string[]
+      activeFile?: string
+    }
+  | {
+      mode: 'guest'
+      fileName: string
+      hostName: string
+      role: 'editor' | 'suggest'
+      peers: LiveSessionPeer[]
+      scope?: 'file' | 'folder'
+      folderName?: string
+      files?: string[]
+      activeFile?: string
+    }
+
 export type HostToWebviewMessage =
   | {
       type: 'init'
@@ -113,6 +157,18 @@ export type HostToWebviewMessage =
   | { type: 'requestLayoutReport' }
   | { type: 'insertText'; text: string }
   | { type: 'setSuggesting'; on: boolean }
+  | { type: 'liveState'; state: LiveSessionState }
+  | {
+      type: 'remoteCursor'
+      peerId: string
+      authorId: string
+      name: string
+      color: number
+      cursor: number
+      anchor: number
+      file?: string
+    }
+  | { type: 'removeRemoteCursor'; peerId: string }
 
 export type WebviewToHostMessage =
   | { type: 'ready' }
@@ -129,3 +185,9 @@ export type WebviewToHostMessage =
   | { type: 'openInclude'; command: string; target: string }
   | { type: 'ensureReviewSetup' }
   | { type: 'insertCitation' }
+  | {
+      type: 'liveAction'
+      action: 'start' | 'join' | 'stop' | 'copyJoinCode' | 'kick' | 'switchFile'
+      peerId?: string
+      file?: string
+    }

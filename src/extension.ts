@@ -1,16 +1,28 @@
 import * as vscode from 'vscode'
 import { openSourceEditor, openVisualEditor, toggleEditor } from './host/editorToggle'
-import { buildPdf, viewPdf } from './host/latexBridge'
+import { buildPdf, setLiveSessionSafetyHook, viewPdf } from './host/latexBridge'
+import { LiveSessionManager } from './host/liveSessionManager'
 import { createNewDocumentFromTemplate } from './host/templates'
 import { WritexSidebarProvider } from './host/sidebar'
 import { TexEditorProvider } from './host/texProvider'
 
 export function activate(context: vscode.ExtensionContext): void {
   const sidebar = new WritexSidebarProvider(context)
+  const liveSessions = new LiveSessionManager(context)
+  setLiveSessionSafetyHook((uri) => liveSessions.getHostedFilesForSafetyScan(uri))
+  liveSessions.setStateListener((state) => sidebar.setLiveState(state))
+  liveSessions.setGuestPanelBridge({
+    registerGuestPanel: (panel, fileName) => sidebar.registerGuestPanel(panel, fileName),
+    updateGuestPanelFile: (panel, fileName) => sidebar.updateGuestPanelFile(panel, fileName),
+    observeGuestMessage: (panel, msg) => sidebar.observeEditorMessage(panel, msg),
+  })
+  sidebar.setLiveActionHandler((action, peerId, file) => void liveSessions.runLiveAction(action, peerId, file))
+
   context.subscriptions.push(
     sidebar,
+    liveSessions,
     WritexSidebarProvider.register(context, sidebar),
-    TexEditorProvider.register(context, sidebar),
+    TexEditorProvider.register(context, sidebar, liveSessions),
     vscode.commands.registerCommand('writex.toggleLayoutMarkers', () => sidebar.toggleMarkers()),
     vscode.commands.registerCommand('writex.insertCitation', () => sidebar.insertCitationInActiveEditor()),
     vscode.commands.registerCommand('writex.toggleEditor', toggleEditor),
@@ -18,7 +30,10 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('writex.openSource', openSourceEditor),
     vscode.commands.registerCommand('writex.buildPdf', buildPdf),
     vscode.commands.registerCommand('writex.viewPdf', viewPdf),
-    vscode.commands.registerCommand('writex.newDocument', createNewDocumentFromTemplate)
+    vscode.commands.registerCommand('writex.newDocument', createNewDocumentFromTemplate),
+    vscode.commands.registerCommand('writex.startLiveSession', () => liveSessions.startHosting()),
+    vscode.commands.registerCommand('writex.joinLiveSession', () => liveSessions.joinSession()),
+    vscode.commands.registerCommand('writex.stopLiveSession', () => liveSessions.stopSession())
   )
 }
 

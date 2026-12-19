@@ -2,6 +2,20 @@
 
 All notable changes to **WriTeX** are documented in this file.
 
+## [0.5.0] - 2026-12-19
+
+### Added
+- **Host-led P2P Live Collaboration:** Real-time co-editing and commenting powered by Yjs CRDT directly from the Host's machine — no central server required. Supports both **VS Code / VSCodium Guests** and zero-install **Browser Guests**.
+- **Hybrid post-quantum E2E encryption & security guardrails:** Every session uses ephemeral `X25519 + ML-KEM-768` key exchange + `HKDF-SHA-256` + directional `AES-256-GCM` with monotonic anti-replay nonces, Host Admit/Deny gate, server-side `Suggest Only` enforcement, and a pre-compile LaTeX safety scanner across all shared files.
+- **Single-file and Folder Live Sharing:** Share either the active `.tex` file or an entire Folder (strict allowlist of `.tex`, `.bib`, `.sty`, `.cls`, `.bst` files and read-only `.png`/`.jpg`/`.svg`/`.pdf` figures; ignores dotfiles, scripts, and symlink escapes).
+- **Flexible network options:** Start sessions on **This computer only (`127.0.0.1`)**, auto-detected **Tailscale (`100.x.y.z`)**, **Local Wi-Fi / LAN**, **Tailscale Funnel** (1-click public `*.ts.net` HTTPS), or **Cloudflare Quick Tunnel** (`cloudflared`).
+- **Collaborate sidebar & persistent colored cursors:** Dedicated **Collaborate** pane in the left sidebar (with Files switcher, connected peers, and purpose-built Guest sidebar showing Review & Layout), collapsible Folder sidebar toggle in Browser Guest, and smooth, non-flickering colored collaborator carets.
+- **Collaborator registry & Git attribution:** Tracks known co-authors in `.writex/collaborators.json`, keeps collision-free `changes`-package author IDs, and generates Git `Co-authored-by:` trailers at session end.
+
+### Changed
+- Unified the editor DOM shell (`editorShellHtml.ts`), added compile-time exhaustive message handling in `browserGuest.ts`, and introduced `EditorCapabilities` so VS Code and Browser Guest stay in sync (including Word-style margin comments, custom visual grammars, `\cite`/`\ref` autocomplete, and clickable links).
+- Expanded the automated test suite to 99 tests across 16 test files.
+
 ## [0.4.0] - 2026-12-17
 
 ### Added

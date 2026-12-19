@@ -28,6 +28,10 @@ body {
   height: 100%;
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
+  overflow-x: hidden;
+  box-sizing: border-box;
+  padding-bottom: 16px;
 }
 
 button {
@@ -53,11 +57,11 @@ input:focus-visible {
 }
 
 .wx-pane-grow {
-  flex: 1 1 auto;
+  flex: 0 0 auto;
 }
 
 .wx-pane-edit {
-  max-height: 55%;
+  flex: 0 0 auto;
 }
 
 .wx-pane-header {
@@ -427,14 +431,28 @@ input:focus-visible {
 
 .wx-primary {
   border: 0;
-  border-radius: 2px;
+  border-radius: 4px;
   padding: 5px 12px;
-  background: var(--vscode-button-background);
-  color: var(--vscode-button-foreground);
+  font-weight: 500;
+  background: var(--vscode-button-background, #0e639c);
+  color: var(--vscode-button-foreground, #ffffff);
 }
 
 .wx-primary:hover {
-  background: var(--vscode-button-hoverBackground);
+  background: var(--vscode-button-hoverBackground, #1177bb);
+}
+
+.wx-secondary {
+  border: 1px solid var(--vscode-button-border, var(--wx-border));
+  border-radius: 4px;
+  padding: 5px 12px;
+  font-weight: 500;
+  background: var(--vscode-button-secondaryBackground, color-mix(in srgb, var(--vscode-foreground, #ccc) 14%, transparent));
+  color: var(--vscode-button-secondaryForeground, var(--vscode-foreground, inherit));
+}
+
+.wx-secondary:hover {
+  background: var(--vscode-button-secondaryHoverBackground, color-mix(in srgb, var(--vscode-foreground, #ccc) 22%, transparent));
 }
 
 /* Switch ------------------------------------------------------------------- */
@@ -672,4 +690,25 @@ input:focus-visible {
 
 .wx-no:hover {
   color: var(--vscode-errorForeground, #c42b1c);
+}
+
+.wx-live-files {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--wx-border);
+}
+
+.wx-peer-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.wx-peer-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
 }

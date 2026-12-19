@@ -49,7 +49,7 @@ function extractSurname(rawAuthor: string): string {
 
 /**
  * Formats a BibEntry into a compact author-year label (e.g. "Vaswani et al., 2017",
- * "Trivedi & Brucker, 2026", "Einstein, 1905").
+ * "Trivedi & Azad, 2026", "Einstein, 1905").
  */
 export function formatCitationAuthorYear(entry: BibEntry): string {
   const authors = (entry.author ?? '')

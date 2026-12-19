@@ -22,6 +22,12 @@ import {
   editCommentAt,
   setRailHooks,
 } from './ui/commentRail'
+import {
+  clearRemoteCursorsEffect,
+  remoteCursorsExtension,
+  removeRemoteCursorEffect,
+  setRemoteCursorEffect,
+} from './latex/remoteCursors'
 import { getSuggestState, setSuggestEffect, suggestMode } from './latex/suggestMode'
 import { getMarkerState, setMarkerStateEffect } from './latex/layoutMarkers'
 import { findPreamble, latex } from './latex/parser'
@@ -54,6 +60,7 @@ let editorView: EditorView | null = null
 let outlineController: OutlineController | null = null
 let starterStrip: StarterStripController | null = null
 let statusFooter: StatusFooterController | null = null
+let topToolbarHandle: import('./ui/topToolbar').TopToolbarHandle | null = null
 let localVersion = 0
 let applyingExternal = false
 let requestSeq = 0
@@ -187,6 +194,7 @@ function applySettings(settings: EditorSettings): void {
       effects: lineNumbersCompartment.reconfigure(settings.showLineNumbers ? lineNumbers() : []),
     })
   }
+  topToolbarHandle?.setCapabilities(settings.capabilities)
 }
 
 async function handleImageFile(file: File, view: EditorView): Promise<void> {
@@ -245,6 +253,7 @@ function mountEditor(
       lineNumbersCompartment.of(settings.showLineNumbers ? lineNumbers() : []),
       latex(),
       latexVisualDecorations(),
+      remoteCursorsExtension(),
       latexAutocompleteExtension(),
       suggestMode(),
       commentRail(),
@@ -347,7 +356,7 @@ function mountEditor(
   starterStrip = starterEl ? new StarterStripController(starterEl, editorView) : null
 
   const topbar = document.getElementById('writex-topbar')
-  const toolbarHandle = topbar
+  topToolbarHandle = topbar
     ? mountTopToolbar(topbar, editorView, {
         onToggleOutline: () => outlineController?.toggle() ?? false,
         onToggleMarkers: () => {
@@ -368,18 +377,21 @@ function mountEditor(
         onMarkupView: (markup: MarkupView) => {
           if (!editorView) return
           editorView.dispatch({ effects: setMarkupViewEffect.of(markup) })
-          const prev = (vscode.getState() as Record<string, unknown> | undefined) ?? {}
-          vscode.setState({ ...prev, markup })
+          const prev = (vscode.getState() as Record<string, unknown> | undefined)?.markup
+          void prev
+          vscode.setState({ ...((vscode.getState() as Record<string, unknown> | undefined) ?? {}), markup })
         },
         onRunCommand: (command) => vscode.postMessage({ type: 'runCommand', command }),
         onPickImage: () => requestImagePick(),
+        onLiveAction: (action, peerId) => vscode.postMessage({ type: 'liveAction', action, peerId }),
       })
     : null
+  topToolbarHandle?.setCapabilities(settings.capabilities)
 
   const footerEl = document.getElementById('writex-footer')
   statusFooter = footerEl
     ? new StatusFooterController(footerEl, editorView, () => {
-        toolbarHandle?.openPageSetup()
+        topToolbarHandle?.openPageSetup()
       })
     : null
 }
@@ -404,15 +416,30 @@ window.addEventListener('message', (event: MessageEvent<HostToWebviewMessage>) =
       if (!editorView) return
       if (message.version < localVersion) return
       localVersion = message.version
-      if (editorView.state.doc.toString() === message.text) return
+      const currentText = editorView.state.doc.toString()
+      if (currentText === message.text) return
+
+      // Minimal prefix/suffix diff so local selection and remote cursors stay steady (no flicker)
+      let prefix = 0
+      const minLen = Math.min(currentText.length, message.text.length)
+      while (prefix < minLen && currentText.charCodeAt(prefix) === message.text.charCodeAt(prefix)) {
+        prefix++
+      }
+      let oldEnd = currentText.length
+      let newEnd = message.text.length
+      while (
+        oldEnd > prefix &&
+        newEnd > prefix &&
+        currentText.charCodeAt(oldEnd - 1) === message.text.charCodeAt(newEnd - 1)
+      ) {
+        oldEnd--
+        newEnd--
+      }
 
       applyingExternal = true
       try {
-        const prevAnchor = editorView.state.selection.main.anchor
-        const clamped = Math.min(prevAnchor, message.text.length)
         editorView.dispatch({
-          changes: { from: 0, to: editorView.state.doc.length, insert: message.text },
-          selection: { anchor: clamped },
+          changes: { from: prefix, to: oldEnd, insert: message.text.slice(prefix, newEnd) },
         })
       } finally {
         applyingExternal = false
@@ -529,6 +556,37 @@ window.addEventListener('message', (event: MessageEvent<HostToWebviewMessage>) =
       if (resolver) {
         pendingImagePicks.delete(message.requestId)
         resolver(message.relativePath)
+      }
+      break
+    }
+
+    case 'liveState': {
+      topToolbarHandle?.setLiveState(message.state)
+      if (message.state.mode === 'idle' && editorView) {
+        editorView.dispatch({ effects: clearRemoteCursorsEffect.of(undefined) })
+      }
+      break
+    }
+
+    case 'remoteCursor': {
+      if (editorView) {
+        editorView.dispatch({
+          effects: setRemoteCursorEffect.of({
+            peerId: message.peerId,
+            authorId: message.authorId,
+            name: message.name,
+            color: message.color,
+            cursor: message.cursor,
+            anchor: message.anchor,
+          }),
+        })
+      }
+      break
+    }
+
+    case 'removeRemoteCursor': {
+      if (editorView) {
+        editorView.dispatch({ effects: removeRemoteCursorEffect.of(message.peerId) })
       }
       break
     }
