@@ -65,6 +65,28 @@ Switch back to raw LaTeX source at any time with the **Source** button or `Cmd+A
 - **Markup views:** Switch between **All markup**, **Simple markup**, and **No markup** from the top bar.
 - **Git-ready author identity:** WriTeX reads your name from `writex.review.authorName`, then `git config user.name`, then your system username. Everything saves as standard LaTeX so Git diffs stay clean.
 
+### Extensible Grammar (Custom Commands and Packages)
+
+LaTeX classes and packages often define custom commands (for example in `apa7`, CV templates, or journal styles). WriTeX lets you extend its visual grammar without changing code:
+
+- **Automatic package discovery:** WriTeX inspects the `.cls` and `.sty` files installed in your TeX distribution and derives visual rules for their commands automatically.
+- **One-click rules in the sidebar:** Open **WriTeX → Commands** to see any command in your document that WriTeX does not yet recognize, then assign a visual role (`heading1`, `bold`, `italic`, `cite`, `hide`, etc.) in one click.
+- **Shareable JSON rule packs (`.writex/*.json`):** Custom rules are saved as plain JSON files in your project's `.writex/` folder, so co-authors get the exact same visual layout when they clone your Git repository:
+
+```json
+{
+  "name": "my-journal-rules",
+  "dialect": "latex",
+  "commands": {
+    "\\sectiontitle": { "requiredArgs": 1, "role": "heading1", "hasRule": true },
+    "\\keyword": { "requiredArgs": 1, "role": "italic" }
+  },
+  "environments": {
+    "epigraph": { "role": "quote" }
+  }
+}
+```
+
 ### WriTeX Sidebar
 
 - **Project:** Detects your main `.tex` file, lists all `\input`/`\include` files and sections, and compiles the main file when you build a PDF.
