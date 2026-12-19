@@ -1,7 +1,16 @@
 import { x25519 } from '@noble/curves/ed25519.js'
 import { ml_kem768 } from '@noble/post-quantum/ml-kem.js'
 import * as Y from 'yjs'
-import type { HostToWebviewMessage, LiveSessionPeer, WebviewToHostMessage } from '../shared/messages'
+import { extractLabels, parseBibtex } from '../shared/latexIndex'
+import type {
+  BibEntry,
+  EditorCapabilities,
+  HostToWebviewMessage,
+  LabelEntry,
+  LiveSessionPeer,
+  WebviewToHostMessage,
+} from '../shared/messages'
+import type { StyleRulePack } from '../shared/styleRules'
 
 const PROTOCOL_INFO = new TextEncoder().encode('writex-live-pq-v1')
 const PEER_COLORS = ['#2f6fdb', '#c25a12', '#8a44c4', '#1f8a5b', '#c2337a', '#0f7f8f']
@@ -143,29 +152,102 @@ let sharedScope: 'file' | 'folder' = 'file'
 let hostName = 'Host'
 let guestRole: 'editor' | 'suggest' = 'editor'
 let guestAuthor = { id: 'G', name: 'Guest' }
+let guestStyleRules: StyleRulePack | undefined
 let currentPeers: LiveSessionPeer[] = []
+let filesSidebarHidden = false
 let pendingInitPayload: HostToWebviewMessage[] = []
 let webviewReady = false
+
+function browserCapabilities(): EditorCapabilities {
+  return {
+    zotero: false,
+    sourceToggle: false,
+    imageUpload: false,
+    buildPdf: Boolean(pdfToken),
+  }
+}
+
+function emitBrowserCompletions(): void {
+  const citations: BibEntry[] = []
+  const labels: LabelEntry[] = []
+  for (const file of sharedFiles) {
+    const text = ydoc.getText(ytextKey(file, entryFile)).toString()
+    if (file.toLowerCase().endsWith('.bib')) {
+      citations.push(...parseBibtex(text, file))
+    } else if (file.toLowerCase().endsWith('.tex')) {
+      labels.push(...extractLabels(text, file))
+    }
+  }
+  emitToWebview({ type: 'completions', citations, labels })
+}
 
 function activeYText(): Y.Text {
   return ydoc.getText(ytextKey(activeFile || entryFile, entryFile))
 }
 
+const FOLDER_ICON_SVG =
+  '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.4 1.5h4.6A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z"/></svg>'
+
+function syncFilesToolbarButton(): void {
+  const inner = document.querySelector('#writex-topbar .wx-topbar-inner')
+  if (!inner) return
+  let btn = document.getElementById('wx-guest-files-tb-btn') as HTMLButtonElement | null
+  if (sharedFiles.length <= 1) {
+    btn?.remove()
+    return
+  }
+  if (!btn) {
+    btn = document.createElement('button')
+    btn.id = 'wx-guest-files-tb-btn'
+    btn.type = 'button'
+    btn.className = 'wx-tb-btn'
+    btn.title = 'Toggle Folder Files'
+    btn.setAttribute('aria-label', 'Toggle Folder Files')
+    btn.innerHTML = FOLDER_ICON_SVG
+    btn.addEventListener('click', () => {
+      filesSidebarHidden = !filesSidebarHidden
+      renderFilesSidebar()
+    })
+    inner.prepend(btn)
+  }
+  const open = !filesSidebarHidden
+  btn.classList.toggle('wx-active', open)
+  btn.setAttribute('aria-pressed', open ? 'true' : 'false')
+}
+
 function renderFilesSidebar(): void {
   const aside = document.getElementById('wx-guest-files')
+  syncFilesToolbarButton()
   if (!aside) return
-  if (sharedFiles.length <= 1) {
+  if (sharedFiles.length <= 1 || filesSidebarHidden) {
     aside.classList.add('hidden')
-    aside.textContent = ''
+    if (sharedFiles.length <= 1) aside.textContent = ''
     return
   }
   aside.classList.remove('hidden')
   aside.textContent = ''
 
+  const head = document.createElement('div')
+  head.className = 'wx-gf-head'
+
   const title = document.createElement('div')
   title.className = 'wx-gf-title'
   title.textContent = sharedFolderName ? `Folder · ${sharedFolderName}/` : 'Folder Files'
-  aside.appendChild(title)
+  head.appendChild(title)
+
+  const hideBtn = document.createElement('button')
+  hideBtn.type = 'button'
+  hideBtn.className = 'wx-gf-hide'
+  hideBtn.title = 'Hide files sidebar'
+  hideBtn.setAttribute('aria-label', 'Hide files sidebar')
+  hideBtn.textContent = '‹'
+  hideBtn.addEventListener('click', () => {
+    filesSidebarHidden = true
+    renderFilesSidebar()
+  })
+  head.appendChild(hideBtn)
+
+  aside.appendChild(head)
 
   for (const file of sharedFiles) {
     const btn = document.createElement('button')
@@ -229,8 +311,12 @@ function switchGuestFile(relPath: string): void {
       showLineNumbers: false,
       showToolbar: true,
       reviewAuthor: guestAuthor,
+      capabilities: browserCapabilities(),
     },
   })
+  if (guestStyleRules) {
+    emitToWebview({ type: 'styleRules', pack: guestStyleRules })
+  }
   if (guestRole === 'suggest') {
     emitToWebview({ type: 'setSuggesting', on: true })
   }
@@ -297,66 +383,111 @@ function applyLocalDiffToYjs(nextText: string): void {
     guestState = s
   },
   postMessage: (msg: WebviewToHostMessage) => {
-    if (msg.type === 'ready') {
-      webviewReady = true
-      for (const queued of pendingInitPayload) {
-        window.dispatchEvent(new MessageEvent('message', { data: queued }))
+    switch (msg.type) {
+      case 'ready':
+        webviewReady = true
+        for (const queued of pendingInitPayload) {
+          window.dispatchEvent(new MessageEvent('message', { data: queued }))
+        }
+        pendingInitPayload = []
+        syncFilesToolbarButton()
+        return
+
+      case 'edit': {
+        let next = activeYText().toString()
+        const sorted = [...msg.changes].sort((a, b) => b.from - a.from)
+        for (const ch of sorted) {
+          next = next.slice(0, ch.from) + ch.insert + next.slice(ch.to)
+        }
+        docVersion = msg.version
+        applyLocalDiffToYjs(next)
+        return
       }
-      pendingInitPayload = []
-      return
-    }
-    if (msg.type === 'edit') {
-      let next = activeYText().toString()
-      const sorted = [...msg.changes].sort((a, b) => b.from - a.from)
-      for (const ch of sorted) {
-        next = next.slice(0, ch.from) + ch.insert + next.slice(ch.to)
+
+      case 'selection':
+        sendEncrypted({ type: 'awareness', cursor: msg.head, anchor: msg.anchor, file: activeFile })
+        return
+
+      case 'requestCompletions':
+        emitBrowserCompletions()
+        return
+
+      case 'openInclude': {
+        const cleaned = msg.target.replace(/^\.\//, '')
+        const candidate = cleaned.endsWith('.tex') ? cleaned : `${cleaned}.tex`
+        if (sharedFiles.includes(candidate)) {
+          switchGuestFile(candidate)
+        }
+        return
       }
-      docVersion = msg.version
-      applyLocalDiffToYjs(next)
-      return
-    }
-    if (msg.type === 'selection') {
-      sendEncrypted({ type: 'awareness', cursor: msg.head, anchor: msg.anchor, file: activeFile })
-      return
-    }
-    if (msg.type === 'openInclude') {
-      const cleaned = msg.target.replace(/^\.\//, '')
-      const candidate = cleaned.endsWith('.tex') ? cleaned : `${cleaned}.tex`
-      if (sharedFiles.includes(candidate)) {
-        switchGuestFile(candidate)
-      }
-      return
-    }
-    if (msg.type === 'resolveResource') {
-      if (pdfToken && sharedScope === 'folder') {
-        const cleaned = msg.path.replace(/^\.\//, '')
+
+      case 'resolveResource':
+        if (pdfToken && sharedScope === 'folder') {
+          const cleaned = msg.path.replace(/^\.\//, '')
+          emitToWebview({
+            type: 'resourceResolved',
+            requestId: msg.requestId,
+            path: msg.path,
+            uri: `/project-asset?path=${encodeURIComponent(cleaned)}&t=${encodeURIComponent(pdfToken)}`,
+          })
+        } else {
+          emitToWebview({
+            type: 'resourceResolved',
+            requestId: msg.requestId,
+            path: msg.path,
+            error: 'Asset unavailable in single-file session',
+          })
+        }
+        return
+
+      case 'openLink':
+        if (/^https?:\/\//i.test(msg.url)) {
+          window.open(msg.url, '_blank', 'noopener')
+        }
+        return
+
+      case 'ensureReviewSetup':
+        sendEncrypted({ type: 'ensure_review_setup' })
+        return
+
+      case 'runCommand':
+        if ((msg.command === 'buildPdf' || msg.command === 'viewPdf') && pdfToken) {
+          window.open(`/session.pdf?t=${encodeURIComponent(pdfToken)}`, '_blank', 'noopener')
+        }
+        return
+
+      case 'liveAction':
+        if (msg.action === 'stop') {
+          ws?.close(1000, 'Guest left')
+          location.reload()
+        } else if (msg.action === 'switchFile' && msg.file) {
+          switchGuestFile(msg.file)
+        }
+        return
+
+      case 'pickImage':
+        emitToWebview({ type: 'imagePicked', requestId: msg.requestId })
+        return
+
+      case 'insertImage':
         emitToWebview({
-          type: 'resourceResolved',
+          type: 'imageInserted',
           requestId: msg.requestId,
-          path: msg.path,
-          uri: `/project-asset?path=${encodeURIComponent(cleaned)}&t=${encodeURIComponent(pdfToken)}`,
+          error: 'Image upload is only available in VS Code',
         })
-      } else {
-        emitToWebview({
-          type: 'resourceResolved',
-          requestId: msg.requestId,
-          path: msg.path,
-          error: 'Asset unavailable in single-file session',
-        })
+        return
+
+      case 'layoutReport':
+      case 'markersChanged':
+      case 'insertCitation':
+        // Local VS Code sidebar / Zotero actions — intentionally no-op in browser guest
+        return
+
+      default: {
+        // Compile-time guard: any new WebviewToHostMessage variant MUST be handled above
+        const _exhaustive: never = msg
+        void _exhaustive
       }
-      return
-    }
-    if (msg.type === 'runCommand' && (msg.command === 'buildPdf' || msg.command === 'viewPdf')) {
-      if (pdfToken) {
-        window.open(`/session.pdf?t=${encodeURIComponent(pdfToken)}`, '_blank', 'noopener')
-      }
-      return
-    }
-    if (msg.type === 'liveAction' && msg.action === 'stop') {
-      ws?.close(1000, 'Guest left')
-      location.reload()
-    } else if (msg.type === 'liveAction' && msg.action === 'switchFile' && msg.file) {
-      switchGuestFile(msg.file)
     }
   },
 })
@@ -476,6 +607,7 @@ window.addEventListener('DOMContentLoaded', () => {
             id: String(msg.assignedAuthorId ?? 'G'),
             name: String(msg.assignedName ?? displayName),
           }
+          guestStyleRules = msg.styleRules as StyleRulePack | undefined
           currentPeers = Array.isArray(msg.peers) ? (msg.peers as LiveSessionPeer[]) : []
           gate.classList.add('hidden')
 
@@ -489,8 +621,12 @@ window.addEventListener('DOMContentLoaded', () => {
               showLineNumbers: false,
               showToolbar: true,
               reviewAuthor: guestAuthor,
+              capabilities: browserCapabilities(),
             },
           })
+          if (guestStyleRules) {
+            emitToWebview({ type: 'styleRules', pack: guestStyleRules })
+          }
           pushGuestLiveState()
           if (guestRole === 'suggest') {
             emitToWebview({ type: 'setSuggesting', on: true })

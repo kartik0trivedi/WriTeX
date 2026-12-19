@@ -7,9 +7,12 @@ import {
   parseCollaboratorsJson,
   serializeCollaboratorsJson,
 } from '../shared/collaborators'
+import { extractLabels, parseBibtex } from '../shared/latexIndex'
 import { scanLiveFolder, toPosixRelPath } from '../shared/liveFolder'
 import type {
+  BibEntry,
   HostToWebviewMessage,
+  LabelEntry,
   LiveSessionState,
   WebviewToHostMessage,
 } from '../shared/messages'
@@ -17,8 +20,13 @@ import { parseChangesAuthors } from '../shared/review'
 import { denormalizeLineEndings, normalizeToLf } from '../shared/textDiff'
 import { buildEditorWebviewHtml, gitUserEmail, readWritexSettings, reviewAuthor } from './baseTextProvider'
 import { LiveSessionClient } from './liveSessionClient'
-import { LiveSessionServer } from './liveSessionServer'
-import { type ActiveTunnel, startCloudflaredTunnel } from './tunnelManager'
+import { LiveSessionServer, getLanIpv4, getTailscaleIpv4 } from './liveSessionServer'
+import { collectStyleRulesForDocument } from './packageIntrospector'
+import {
+  type ActiveTunnel,
+  startCloudflaredTunnel,
+  startTailscaleFunnel,
+} from './tunnelManager'
 
 export class LiveSessionManager implements vscode.Disposable {
   private hostServer: LiveSessionServer | null = null
@@ -108,12 +116,24 @@ export class LiveSessionManager implements vscode.Disposable {
       this.guestPanelBridge?.updateGuestPanelFile(this.guestPanel, relPath)
       const settings = readWritexSettings()
       settings.reviewAuthor = { id: info.assignedAuthorId, name: info.assignedName }
+      settings.capabilities = {
+        zotero: false,
+        sourceToggle: false,
+        imageUpload: false,
+        buildPdf: false,
+      }
       void this.guestPanel.webview.postMessage({
         type: 'init',
         text: this.guestDocText,
         version: this.guestVersion,
         settings,
       } satisfies HostToWebviewMessage)
+      if (info.styleRules) {
+        void this.guestPanel.webview.postMessage({
+          type: 'styleRules',
+          pack: info.styleRules,
+        } satisfies HostToWebviewMessage)
+      }
       this.guestClient.sendAwareness(0, 0, relPath)
       const state = this.buildGuestState(info, info.peers)
       this.onStateChanged?.(state)
@@ -380,30 +400,62 @@ export class LiveSessionManager implements vscode.Disposable {
     )
     if (!scopePick) return
 
-    const modePick = await vscode.window.showQuickPick(
-      [
-        {
-          label: '$(lock) Local / Loopback (127.0.0.1)',
-          description: 'Safest default — local testing or bring-your-own tunnel (Tailscale, SSH, bore)',
-          bind: '127.0.0.1' as const,
-          useTunnel: false,
-        },
-        {
-          label: '$(broadcast) LAN / Tailscale (0.0.0.0)',
-          description: 'Direct over Wi-Fi or Tailscale VPN (hybrid PQ E2E encrypted)',
-          bind: '0.0.0.0' as const,
-          useTunnel: false,
-        },
-        {
-          label: '$(globe) Internet Quick Tunnel (cloudflared — optional, no account)',
-          description: 'Temporary https:// URL; payloads stay hybrid PQ E2E encrypted',
-          bind: '127.0.0.1' as const,
-          useTunnel: true,
-        },
-      ],
-      { title: 'Start WriTeX Live Session (2/2)', placeHolder: 'Choose network scope for this session' }
+    const tailscaleIp = getTailscaleIpv4()
+    const lanIp = getLanIpv4()
+    type NetworkPickItem = vscode.QuickPickItem & {
+      bind?: string
+      tunnelKind?: 'none' | 'tailscale-funnel' | 'cloudflared'
+      modeLabel?: string
+    }
+    const networkOptions: NetworkPickItem[] = [
+      { label: 'Private', kind: vscode.QuickPickItemKind.Separator },
+      {
+        label: '$(lock) This computer only (127.0.0.1)',
+        description: 'Local testing, or pair with your own SSH / ngrok tunnel',
+        bind: '127.0.0.1',
+        tunnelKind: 'none',
+        modeLabel: '127.0.0.1 · PQ E2E encrypted',
+      },
+    ]
+    if (tailscaleIp) {
+      networkOptions.push({
+        label: `$(shield) Tailscale (${tailscaleIp})`,
+        description: 'Co-authors on your Tailscale network only',
+        bind: tailscaleIp,
+        tunnelKind: 'none',
+        modeLabel: `Tailscale ${tailscaleIp} · PQ E2E encrypted`,
+      })
+    }
+    networkOptions.push(
+      {
+        label: `$(broadcast) Local Wi-Fi / LAN (${lanIp})`,
+        description: 'Co-authors on the same Wi-Fi or office network',
+        bind: '0.0.0.0',
+        tunnelKind: 'none',
+        modeLabel: `LAN ${lanIp} · PQ E2E encrypted`,
+      },
+      { label: 'Public link', kind: vscode.QuickPickItemKind.Separator },
+      {
+        label: '$(globe) Tailscale Funnel',
+        description: 'Your *.ts.net HTTPS link — no Tailscale needed for guests',
+        bind: '127.0.0.1',
+        tunnelKind: 'tailscale-funnel',
+        modeLabel: 'Tailscale Funnel · PQ E2E encrypted',
+      },
+      {
+        label: '$(globe) Cloudflare Quick Tunnel',
+        description: 'Throwaway HTTPS link — no account needed',
+        bind: '127.0.0.1',
+        tunnelKind: 'cloudflared',
+        modeLabel: 'Cloudflare tunnel · PQ E2E encrypted',
+      }
     )
-    if (!modePick) return
+
+    const modePick = await vscode.window.showQuickPick(networkOptions, {
+      title: 'Start WriTeX Live Session (2/2)',
+      placeHolder: 'Choose who can reach this session (all are E2E encrypted & require your approval)',
+    })
+    if (!modePick || !modePick.bind || !modePick.tunnelKind) return
 
     const author = reviewAuthor(document.uri)
     const email = gitUserEmail(document.uri)
@@ -420,8 +472,9 @@ export class LiveSessionManager implements vscode.Disposable {
       const scan = await scanLiveFolder(folderDir, entryFile)
       additionalFiles = scan.editableFiles.filter((f) => f.path !== entryFile)
     }
+    const styleRules = await collectStyleRulesForDocument(document)
 
-    this.hostLanMode = modePick.bind === '0.0.0.0'
+    this.hostLanMode = modePick.bind !== '127.0.0.1'
     const server = new LiveSessionServer({
       initialText,
       fileName: entryFile,
@@ -435,6 +488,7 @@ export class LiveSessionManager implements vscode.Disposable {
       folderName: scopePick.scope === 'folder' ? folderName : undefined,
       entryRelPath: entryFile,
       additionalFiles,
+      styleRules,
       onApprovalRequest: async (req) => {
         const identityDesc = req.email ? `${req.name} <${req.email}>` : req.name
         const tag = req.isKnown ? 'Known collaborator' : 'Guest'
@@ -509,14 +563,20 @@ export class LiveSessionManager implements vscode.Disposable {
     await server.start()
 
     let tunnel: ActiveTunnel | null = null
-    if (modePick.useTunnel) {
+    if (modePick.tunnelKind !== 'none') {
+      const isFunnel = modePick.tunnelKind === 'tailscale-funnel'
       try {
         tunnel = await vscode.window.withProgress(
           {
             location: vscode.ProgressLocation.Notification,
-            title: 'WriTeX Live: Opening temporary cloudflared tunnel…',
+            title: isFunnel
+              ? 'WriTeX Live: Opening Tailscale Funnel…'
+              : 'WriTeX Live: Opening temporary cloudflared tunnel…',
           },
-          () => startCloudflaredTunnel(server.getPort())
+          () =>
+            isFunnel
+              ? startTailscaleFunnel(server.getPort())
+              : startCloudflaredTunnel(server.getPort())
         )
       } catch (err) {
         await server.stop()
@@ -545,11 +605,7 @@ export class LiveSessionManager implements vscode.Disposable {
     await vscode.env.clipboard.writeText(joinCode)
     await this.pushHostState()
 
-    const modeNote = tunnel
-      ? ' (Internet tunnel · PQ E2E encrypted)'
-      : this.hostLanMode
-        ? ' (LAN/Tailscale · PQ E2E encrypted)'
-        : ' (127.0.0.1 · PQ E2E encrypted)'
+    const modeNote = ` (${modePick.modeLabel})`
     void vscode.window.showInformationMessage(
       `WriTeX Live Session started${modeNote}. Join code copied to clipboard.`
     )
@@ -764,12 +820,24 @@ export class LiveSessionManager implements vscode.Disposable {
         if (msg.type === 'ready') {
           const settings = readWritexSettings()
           settings.reviewAuthor = { id: admitted.assignedAuthorId, name: admitted.assignedName }
+          settings.capabilities = {
+            zotero: false,
+            sourceToggle: false,
+            imageUpload: false,
+            buildPdf: false,
+          }
           void panel.webview.postMessage({
             type: 'init',
             text: this.guestDocText,
             version: this.guestVersion,
             settings,
           } satisfies HostToWebviewMessage)
+          if (admitted.styleRules) {
+            void panel.webview.postMessage({
+              type: 'styleRules',
+              pack: admitted.styleRules,
+            } satisfies HostToWebviewMessage)
+          }
           const guestState = this.buildGuestState(admitted, admitted.peers)
           this.onStateChanged?.(guestState)
           void panel.webview.postMessage({
@@ -780,6 +848,34 @@ export class LiveSessionManager implements vscode.Disposable {
             void panel.webview.postMessage({ type: 'setSuggesting', on: true } satisfies HostToWebviewMessage)
           }
           this.guestClient?.sendAwareness(0, 0, this.guestActiveFile)
+          return
+        }
+
+        if (msg.type === 'requestCompletions') {
+          const citations: BibEntry[] = []
+          const labels: LabelEntry[] = []
+          for (const f of admitted.files) {
+            const text = this.guestClient?.getFileText(f) ?? ''
+            if (f.toLowerCase().endsWith('.bib')) citations.push(...parseBibtex(text, f))
+            else if (f.toLowerCase().endsWith('.tex')) labels.push(...extractLabels(text, f))
+          }
+          void panel.webview.postMessage({
+            type: 'completions',
+            citations,
+            labels,
+          } satisfies HostToWebviewMessage)
+          return
+        }
+
+        if (msg.type === 'ensureReviewSetup') {
+          this.guestClient?.sendEnsureReviewSetup()
+          return
+        }
+
+        if (msg.type === 'openLink') {
+          if (/^https?:\/\//i.test(msg.url)) {
+            void vscode.env.openExternal(vscode.Uri.parse(msg.url))
+          }
           return
         }
 

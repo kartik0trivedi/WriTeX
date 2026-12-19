@@ -12,6 +12,7 @@ import {
   formatCoAuthoredBy,
   resolvePeerIdentity,
 } from '../shared/collaborators'
+import { renderEditorShellBody } from '../shared/editorShellHtml'
 import {
   type LiveFolderFile,
   resolveSafeAssetPath,
@@ -24,6 +25,8 @@ import {
   completeHostHandshake,
   createHostHandshake,
 } from '../shared/pqCrypto'
+import { reviewSetupChanges } from '../shared/review'
+import type { StyleRulePack } from '../shared/styleRules'
 
 export interface ConnectedPeerInfo {
   peerId: string
@@ -57,8 +60,8 @@ export interface LiveSessionServerOptions {
   collaborators?: readonly CollaboratorRecord[]
   /** Existing `\definechangesauthor` entries from the `.tex` preamble. */
   preambleAuthors?: ReadonlyArray<{ id: string; name?: string }>
-  /** Bind `127.0.0.1` (default) or `0.0.0.0` (LAN/Tailscale). */
-  bindAddress?: '127.0.0.1' | '0.0.0.0'
+  /** Bind `'127.0.0.1'` (default), `'0.0.0.0'` (LAN), or a specific interface IP (e.g. Tailscale `100.x.y.z`). */
+  bindAddress?: string
   /** Max simultaneous guests (default 5). */
   maxPeers?: number
   /** Idle auto-shutdown in ms (default 2 hours). */
@@ -75,6 +78,8 @@ export interface LiveSessionServerOptions {
   entryRelPath?: string
   /** Additional editable LaTeX/BibTeX files in the shared Folder. */
   additionalFiles?: readonly LiveFolderFile[]
+  /** Optional active visual grammar rules (`StyleRulePack`) from the Host's workspace. */
+  styleRules?: StyleRulePack
   /** Host Admit / Deny callback. */
   onApprovalRequest: (req: ApprovalRequest) => Promise<PeerRole | 'deny'>
   /** Called whenever a remote peer mutates a shared Yjs document. */
@@ -126,15 +131,43 @@ export function parseJoinCode(raw: string): ParsedJoinCode | null {
   return null
 }
 
-function getLanIpv4(): string {
+/** True for Tailscale CGNAT IPv4 addresses (`100.64.0.0/10`, i.e. `100.64.*` – `100.127.*`). */
+export function isTailscaleIpv4(ip: string): boolean {
+  const parts = ip.split('.').map(Number)
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return false
+  }
+  return parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127
+}
+
+/** Auto-detects the local machine's Tailscale IPv4 (`100.64.0.0/10`), if connected. */
+export function getTailscaleIpv4(): string | null {
   const nets = os.networkInterfaces()
   for (const list of Object.values(nets)) {
     if (!list) continue
     for (const net of list) {
-      if (net.family === 'IPv4' && !net.internal) return net.address
+      if (net.family === 'IPv4' && !net.internal && isTailscaleIpv4(net.address)) {
+        return net.address
+      }
     }
   }
-  return '127.0.0.1'
+  return null
+}
+
+/** Returns the first non-internal LAN IPv4 address (preferring non-Tailscale Wi-Fi/Ethernet). */
+export function getLanIpv4(): string {
+  const nets = os.networkInterfaces()
+  let fallback: string | null = null
+  for (const list of Object.values(nets)) {
+    if (!list) continue
+    for (const net of list) {
+      if (net.family === 'IPv4' && !net.internal) {
+        if (!isTailscaleIpv4(net.address)) return net.address
+        if (!fallback) fallback = net.address
+      }
+    }
+  }
+  return fallback ?? '127.0.0.1'
 }
 
 function safeTokenEqual(provided: string, expected: string): boolean {
@@ -303,6 +336,7 @@ function buildBrowserGuestHtml(fileName: string): string {
     .wx-gate-btn:hover { background: var(--vscode-button-hoverBackground); }
     .wx-gate-status { margin-top: 12px; font-size: 12.5px; color: var(--vscode-descriptionForeground); min-height: 18px; }
     .wx-gate-status.err { color: #e5534b; }
+    .writex-workspace { position: relative; }
     #wx-guest-files {
       width: 220px; flex-shrink: 0; overflow-y: auto;
       border-right: 1px solid var(--vscode-editorWidget-border);
@@ -313,10 +347,25 @@ function buildBrowserGuestHtml(fileName: string): string {
       box-sizing: border-box;
     }
     #wx-guest-files.hidden { display: none; }
+    .wx-gf-head {
+      display: flex; align-items: center; gap: 4px;
+      padding: 2px 4px 8px 6px;
+    }
     .wx-gf-title {
+      flex: 1; min-width: 0;
       font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
-      color: var(--vscode-descriptionForeground); padding: 2px 6px 8px;
+      color: var(--vscode-descriptionForeground);
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .wx-gf-hide {
+      border: 0; background: transparent; color: var(--vscode-descriptionForeground);
+      cursor: pointer; border-radius: 4px; width: 22px; height: 22px;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: 14px; line-height: 1; flex-shrink: 0;
+    }
+    .wx-gf-hide:hover {
+      background: rgba(127, 127, 127, 0.16);
+      color: var(--vscode-editor-foreground);
     }
     .wx-gf-item {
       display: flex; align-items: center; gap: 6px; width: 100%;
@@ -338,7 +387,8 @@ function buildBrowserGuestHtml(fileName: string): string {
   </style>
 </head>
 <body>
-  <div id="wx-guest-gate">
+${renderEditorShellBody({
+  beforeTopbarHtml: `  <div id="wx-guest-gate">
     <div class="wx-gate-card">
       <h2>Join WriTeX Live</h2>
       <p class="wx-gate-sub">Document: <strong>${safeName}</strong> · Hybrid PQ E2E encrypted</p>
@@ -348,19 +398,9 @@ function buildBrowserGuestHtml(fileName: string): string {
       </form>
       <div id="wx-gate-status" class="wx-gate-status"></div>
     </div>
-  </div>
-  <header id="writex-topbar" class="writex-topbar"></header>
-  <div class="writex-workspace">
-    <aside id="wx-guest-files" class="hidden" aria-label="Shared Folder Files"></aside>
-    <aside id="writex-outline" class="writex-outline" aria-label="Document Outline"></aside>
-    <main class="writex-shell">
-      <div class="writex-page">
-        <div id="writex-starter" class="writex-starter"></div>
-        <div id="writex-editor"></div>
-      </div>
-    </main>
-  </div>
-  <footer id="writex-footer" class="writex-footer"></footer>
+  </div>`,
+  beforeOutlineHtml: `<aside id="wx-guest-files" class="hidden" aria-label="Shared Folder Files"></aside>`,
+})}
   <script src="/assets/browserGuest.js"></script>
   <script src="/assets/webview.js"></script>
 </body>
@@ -378,7 +418,7 @@ export class LiveSessionServer {
   private readonly peers = new Map<string, InternalPeer>()
   private readonly authFailures = new Map<string, number[]>()
   private readonly maxPeers: number
-  private readonly bindAddress: '127.0.0.1' | '0.0.0.0'
+  private readonly bindAddress: string
   private readonly idleTimeoutMs: number
   private idleTimer: ReturnType<typeof setTimeout> | null = null
   private hostCursor = 0
@@ -426,7 +466,7 @@ export class LiveSessionServer {
   }
 
   getJoinCode(): string {
-    const host = this.bindAddress === '0.0.0.0' ? getLanIpv4() : '127.0.0.1'
+    const host = this.bindAddress === '0.0.0.0' ? getLanIpv4() : this.bindAddress
     return `writex-live://${host}:${this.port}#${this.token}`
   }
 
@@ -921,6 +961,7 @@ export class LiveSessionServer {
               folderName: this.opts.folderName,
               entryFile: this.entryFile,
               files: this.sharedFiles,
+              styleRules: this.opts.styleRules,
               state: fullState,
               peers: this.getConnectedPeers(),
             })
@@ -1065,6 +1106,24 @@ export class LiveSessionServer {
         )
         for (const { relPath, nextText } of changedFiles) {
           this.opts.onRemoteDocChange(nextText, peer.info, relPath)
+        }
+        return
+      }
+
+      if (msg.type === 'ensure_review_setup') {
+        const current = this.ytext.toString()
+        const changes = reviewSetupChanges(current, {
+          id: peer.info.authorId,
+          name: peer.info.name,
+        })
+        if (changes.length > 0) {
+          let next = current
+          const sorted = [...changes].sort((a, b) => b.from - a.from)
+          for (const ch of sorted) {
+            next = next.slice(0, ch.from) + ch.insert + next.slice(ch.to)
+          }
+          this.applyHostFileText(this.entryFile, next)
+          this.opts.onRemoteDocChange(next, peer.info, this.entryFile)
         }
         return
       }

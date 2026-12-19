@@ -1,6 +1,6 @@
 import { redo, undo } from '@codemirror/commands'
 import type { EditorView } from '@codemirror/view'
-import type { LiveSessionState } from '../../shared/messages'
+import type { EditorCapabilities, LiveSessionState } from '../../shared/messages'
 import {
   type BeamerAspect,
   type BeamerTheme,
@@ -45,6 +45,7 @@ export interface TopToolbarCallbacks {
 export interface TopToolbarHandle {
   openPageSetup: () => void
   setLiveState: (state: LiveSessionState) => void
+  setCapabilities: (caps?: EditorCapabilities) => void
 }
 
 // Clean 16x16 monochrome SVG icons (VS Code Codicon / Vditor aesthetic)
@@ -1004,6 +1005,26 @@ export function mountTopToolbar(
   document.addEventListener('writex-format-state', syncTopFormatButtons)
   syncTopFormatButtons()
 
+  const pdfBtn = createIconButton(
+    ICONS.pdf,
+    'Build PDF (Cmd/Ctrl+Alt+B)',
+    () => callbacks.onRunCommand('buildPdf'),
+    'PDF'
+  )
+  const sourceBtn = createIconButton(
+    ICONS.source,
+    'Switch to Raw LaTeX Source (Cmd/Ctrl+Alt+E)',
+    () => callbacks.onRunCommand('toggleSource'),
+    'Source'
+  )
+
+  const setCapabilities = (caps?: EditorCapabilities) => {
+    zoteroBtn.style.display = caps?.zotero === false ? 'none' : ''
+    imageBtn.style.display = caps?.imageUpload === false ? 'none' : ''
+    pdfBtn.style.display = caps?.buildPdf === false ? 'none' : ''
+    sourceBtn.style.display = caps?.sourceToggle === false ? 'none' : ''
+  }
+
   // Single unified flex-wrap row so ALL items (including Page Setup, PDF, Source) adjust together cleanly
   inner.append(
     outlineBtn,
@@ -1046,23 +1067,14 @@ export function mountTopToolbar(
     createSep(),
     liveSession.element,
     createSep(),
-    createIconButton(
-      ICONS.pdf,
-      'Build PDF (Cmd/Ctrl+Alt+B)',
-      () => callbacks.onRunCommand('buildPdf'),
-      'PDF'
-    ),
-    createIconButton(
-      ICONS.source,
-      'Switch to Raw LaTeX Source (Cmd/Ctrl+Alt+E)',
-      () => callbacks.onRunCommand('toggleSource'),
-      'Source'
-    )
+    pdfBtn,
+    sourceBtn
   )
 
   container.appendChild(inner)
   return {
     openPageSetup: pageSetup.open,
     setLiveState: liveSession.setState,
+    setCapabilities,
   }
 }

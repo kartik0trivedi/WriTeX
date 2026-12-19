@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { userInfo } from 'node:os'
 import * as path from 'node:path'
 import * as vscode from 'vscode'
+import { renderEditorShellBody } from '../shared/editorShellHtml'
 import type {
   EditorSettings,
   FontFamilySetting,
@@ -103,17 +104,7 @@ export function buildEditorWebviewHtml(extensionUri: vscode.Uri, webview: vscode
   <link rel="stylesheet" href="${styleUri}" />
 </head>
 <body>
-  <header id="writex-topbar" class="writex-topbar"></header>
-  <div class="writex-workspace">
-    <aside id="writex-outline" class="writex-outline" aria-label="Document Outline"></aside>
-    <main class="writex-shell">
-      <div class="writex-page">
-        <div id="writex-starter" class="writex-starter"></div>
-        <div id="writex-editor"></div>
-      </div>
-    </main>
-  </div>
-  <footer id="writex-footer" class="writex-footer"></footer>
+${renderEditorShellBody()}
   <script nonce="${nonce}" src="${scriptUri}"></script>
 </body>
 </html>`
@@ -307,17 +298,7 @@ export abstract class BaseTextEditorProvider implements vscode.CustomTextEditorP
   <link rel="stylesheet" href="${styleUri}" />
 </head>
 <body>
-  <header id="writex-topbar" class="writex-topbar"></header>
-  <div id="writex-workspace" class="writex-workspace">
-    <aside id="writex-outline" class="writex-outline" aria-label="Document outline"></aside>
-    <div id="writex-shell" class="writex-shell">
-      <main id="writex-page" class="writex-page">
-        <div id="writex-starter" class="writex-starter"></div>
-        <div id="writex-editor"></div>
-      </main>
-    </div>
-  </div>
-  <footer id="writex-footer" class="writex-footer"></footer>
+${renderEditorShellBody()}
   <script nonce="${nonce}" src="${scriptUri}"></script>
 </body>
 </html>`

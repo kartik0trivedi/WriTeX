@@ -194,6 +194,7 @@ function applySettings(settings: EditorSettings): void {
       effects: lineNumbersCompartment.reconfigure(settings.showLineNumbers ? lineNumbers() : []),
     })
   }
+  topToolbarHandle?.setCapabilities(settings.capabilities)
 }
 
 async function handleImageFile(file: File, view: EditorView): Promise<void> {
@@ -385,6 +386,7 @@ function mountEditor(
         onLiveAction: (action, peerId) => vscode.postMessage({ type: 'liveAction', action, peerId }),
       })
     : null
+  topToolbarHandle?.setCapabilities(settings.capabilities)
 
   const footerEl = document.getElementById('writex-footer')
   statusFooter = footerEl

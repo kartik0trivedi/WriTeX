@@ -4,6 +4,13 @@ import type { StyleRulePack } from './styleRules'
 
 export type FontFamilySetting = 'serif' | 'sans-serif' | 'monospace'
 
+export interface EditorCapabilities {
+  zotero?: boolean
+  sourceToggle?: boolean
+  imageUpload?: boolean
+  buildPdf?: boolean
+}
+
 export interface EditorSettings {
   fontFamily: FontFamilySetting
   pageMaxWidth: number
@@ -11,6 +18,8 @@ export interface EditorSettings {
   showToolbar: boolean
   /** Author used for review marks (`changes` package id and display name). */
   reviewAuthor: { id: string; name: string }
+  /** Optional host capabilities (all default to `true` in local VS Code). */
+  capabilities?: EditorCapabilities
 }
 
 export interface TextChange {

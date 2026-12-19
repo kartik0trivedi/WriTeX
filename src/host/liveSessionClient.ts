@@ -8,6 +8,7 @@ import {
   type PqChannel,
   completeGuestHandshake,
 } from '../shared/pqCrypto'
+import type { StyleRulePack } from '../shared/styleRules'
 import { type ConnectedPeerInfo, parseJoinCode } from './liveSessionServer'
 
 export interface RemoteCursorInfo {
@@ -34,6 +35,7 @@ export interface AdmittedSessionInfo {
   folderName?: string
   entryFile: string
   files: string[]
+  styleRules?: StyleRulePack
 }
 
 export interface LiveSessionClientOptions {
@@ -176,6 +178,7 @@ export class LiveSessionClient {
             folderName: typeof msg.folderName === 'string' ? msg.folderName : undefined,
             entryFile,
             files,
+            styleRules: msg.styleRules as StyleRulePack | undefined,
           }
           this.admittedInfo = info
           if (!settled) {
@@ -305,6 +308,11 @@ export class LiveSessionClient {
         })
       )
     )
+  }
+
+  sendEnsureReviewSetup(): void {
+    if (this.closed || !this.ws || this.ws.readyState !== WebSocket.OPEN || !this.channel) return
+    this.ws.send(JSON.stringify(this.channel.encryptJson({ type: 'ensure_review_setup' })))
   }
 
   disconnect(): void {

@@ -21,7 +21,12 @@ import {
   createHostHandshake,
 } from '../src/shared/pqCrypto'
 import { LiveSessionClient } from '../src/host/liveSessionClient'
-import { LiveSessionServer, isAllowedSuggestEdit, parseJoinCode } from '../src/host/liveSessionServer'
+import {
+  LiveSessionServer,
+  isAllowedSuggestEdit,
+  isTailscaleIpv4,
+  parseJoinCode,
+} from '../src/host/liveSessionServer'
 
 describe('LaTeX pre-compile safety scanner', () => {
   it('blocks dangerous shell/file primitives and path traversal while ignoring comments', () => {
@@ -241,6 +246,16 @@ describe('LiveSessionServer & LiveSessionClient (WebSocket + Yjs)', () => {
     expect(isAllowedSuggestEdit(prev, 'The quick \\added[id=CA]{red }brown fox.')).toBe(true)
     expect(isAllowedSuggestEdit(prev, 'The quick \\highlight[id=CA, comment={Check}]{brown} fox.')).toBe(true)
     expect(isAllowedSuggestEdit(prev, 'The slow brown fox.')).toBe(false)
+  })
+
+  it('recognizes Tailscale 100.64.0.0/10 IPv4 addresses accurately', () => {
+    expect(isTailscaleIpv4('100.64.0.1')).toBe(true)
+    expect(isTailscaleIpv4('100.101.42.9')).toBe(true)
+    expect(isTailscaleIpv4('100.127.255.254')).toBe(true)
+    expect(isTailscaleIpv4('100.63.255.255')).toBe(false)
+    expect(isTailscaleIpv4('100.128.0.1')).toBe(false)
+    expect(isTailscaleIpv4('192.168.1.10')).toBe(false)
+    expect(isTailscaleIpv4('127.0.0.1')).toBe(false)
   })
 
   it('scans Folder safely (allowlist only, ignores dotfiles/scripts, blocks symlink escapes)', async () => {
