@@ -431,14 +431,28 @@ input:focus-visible {
 
 .wx-primary {
   border: 0;
-  border-radius: 2px;
+  border-radius: 4px;
   padding: 5px 12px;
-  background: var(--vscode-button-background);
-  color: var(--vscode-button-foreground);
+  font-weight: 500;
+  background: var(--vscode-button-background, #0e639c);
+  color: var(--vscode-button-foreground, #ffffff);
 }
 
 .wx-primary:hover {
-  background: var(--vscode-button-hoverBackground);
+  background: var(--vscode-button-hoverBackground, #1177bb);
+}
+
+.wx-secondary {
+  border: 1px solid var(--vscode-button-border, var(--wx-border));
+  border-radius: 4px;
+  padding: 5px 12px;
+  font-weight: 500;
+  background: var(--vscode-button-secondaryBackground, color-mix(in srgb, var(--vscode-foreground, #ccc) 14%, transparent));
+  color: var(--vscode-button-secondaryForeground, var(--vscode-foreground, inherit));
+}
+
+.wx-secondary:hover {
+  background: var(--vscode-button-secondaryHoverBackground, color-mix(in srgb, var(--vscode-foreground, #ccc) 22%, transparent));
 }
 
 /* Switch ------------------------------------------------------------------- */

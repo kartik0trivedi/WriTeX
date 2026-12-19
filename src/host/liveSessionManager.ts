@@ -711,6 +711,7 @@ export class LiveSessionManager implements vscode.Disposable {
       this.guestActiveFile = admitted.entryFile
       this.guestDocText = admitted.initialText
       this.guestVersion = 1
+      this.onStateChanged?.(this.buildGuestState(admitted, admitted.peers))
 
       const panel = vscode.window.createWebviewPanel(
         'writex.liveGuest',
