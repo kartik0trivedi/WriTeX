@@ -67,7 +67,7 @@ Switch back to raw LaTeX source at any time with the **Source** button or `Cmd+A
 
 ### Extensible Visual Grammar (Custom Commands and Packages)
 
-LaTeX classes and packages often define custom commands (for example in `apa7`, CV templates, or journal styles). WriTeX lets you extend its visual grammar without changing code:
+No single editor can hardcode every LaTeX package, journal class, or custom macro. An extensible visual grammar lets WriTeX adapt to any document style—from `apa7` and CV templates to your own macros—without changing code or waiting for an extension update:
 
 - **Automatic package discovery:** WriTeX inspects the `.cls` and `.sty` files installed in your TeX distribution and derives visual rules for their commands automatically.
 - **One-click rules in the sidebar:** Open **WriTeX → Commands** to see any command in your document that WriTeX does not yet recognize, then assign a visual role (`heading1`, `bold`, `italic`, `cite`, `hide`, etc.) in one click.
