@@ -724,6 +724,73 @@ body[data-toolbar='false'] .writex-topbar {
   padding: 5px 9px;
 }
 
+/* Live Session top-bar pill & popover */
+.wx-live-btn {
+  gap: 6px;
+  padding: 0 8px;
+}
+
+.wx-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--wx-muted);
+  opacity: 0.55;
+}
+
+.wx-live-btn.wx-live-hosting {
+  background: color-mix(in srgb, #2ea043 16%, transparent);
+  color: #2ea043;
+}
+
+.wx-live-btn.wx-live-hosting .wx-live-dot {
+  background: #2ea043;
+  opacity: 1;
+}
+
+.wx-live-btn.wx-live-guest {
+  background: color-mix(in srgb, var(--wx-accent) 16%, transparent);
+  color: var(--wx-accent);
+}
+
+.wx-live-btn.wx-live-guest .wx-live-dot {
+  background: var(--wx-accent);
+  opacity: 1;
+}
+
+.wx-live-popover {
+  min-width: 220px;
+  right: 0;
+  left: auto;
+}
+
+.wx-live-warn {
+  font-size: 11px;
+  color: var(--vscode-editorWarning-foreground, #bf8803);
+  padding: 2px 0;
+}
+
+.wx-live-peer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  padding: 2px 0;
+}
+
+.wx-live-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.wx-live-stop {
+  color: var(--vscode-editorError-foreground, #e5534b);
+}
+
 /* Autocomplete popup matching VS Code theme */
 .cm-tooltip.cm-tooltip-autocomplete {
   background: var(--vscode-editorSuggestWidget-background, #252526);

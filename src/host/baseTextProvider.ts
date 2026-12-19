@@ -19,18 +19,19 @@ import { initialsOf } from '../shared/review'
 import { getStoredSelection, setStoredSelection } from './editorToggle'
 
 const gitAuthorCache = new Map<string, string>()
+const gitEmailCache = new Map<string, string>()
 
-function gitUserName(uri?: vscode.Uri): string {
+function gitConfigValue(key: 'user.name' | 'user.email', cache: Map<string, string>, uri?: vscode.Uri): string {
   const cwd =
     (uri?.scheme === 'file' ? path.dirname(uri.fsPath) : undefined) ??
     vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ??
     ''
-  const cached = gitAuthorCache.get(cwd)
+  const cached = cache.get(cwd)
   if (cached !== undefined) return cached
 
   let found = ''
   try {
-    found = execFileSync('git', ['config', 'user.name'], {
+    found = execFileSync('git', ['config', key], {
       cwd: cwd || undefined,
       encoding: 'utf8',
       timeout: 500,
@@ -39,8 +40,13 @@ function gitUserName(uri?: vscode.Uri): string {
   } catch {
     // git not installed, not configured, or timed out
   }
-  gitAuthorCache.set(cwd, found)
+  cache.set(cwd, found)
   return found
+}
+
+export function gitUserEmail(uri?: vscode.Uri): string | undefined {
+  const email = gitConfigValue('user.email', gitEmailCache, uri)
+  return email || undefined
 }
 
 /** Review author: VS Code setting -> git config user.name -> OS username -> 'Me'. */
@@ -54,10 +60,63 @@ export function reviewAuthor(uri?: vscode.Uri): { id: string; name: string } {
   }
   const name =
     config.get<string>('review.authorName', '').trim() ||
-    gitUserName(uri) ||
+    gitConfigValue('user.name', gitAuthorCache, uri) ||
     osFallback
   const id = (config.get<string>('review.authorId', '').trim() || initialsOf(name)).replace(/[^A-Za-z0-9]/g, '') || 'ME'
   return { id, name }
+}
+
+export function readWritexSettings(uri?: vscode.Uri): EditorSettings {
+  const config = vscode.workspace.getConfiguration('writex', uri)
+  const fontFamily = config.get<FontFamilySetting>('fontFamily', 'serif')
+  const pageMaxWidth = config.get<number>('pageMaxWidth', 780)
+  const showLineNumbers = config.get<boolean>('showLineNumbers', false)
+  const showToolbar = config.get<boolean>('showToolbar', true)
+  return { fontFamily, pageMaxWidth, showLineNumbers, showToolbar, reviewAuthor: reviewAuthor(uri) }
+}
+
+export function buildEditorWebviewHtml(extensionUri: vscode.Uri, webview: vscode.Webview): string {
+  const nonce = randomBytes(16).toString('base64')
+  const distUri = vscode.Uri.joinPath(extensionUri, 'dist')
+  const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(distUri, 'webview.js'))
+  const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(distUri, 'webview.css'))
+  const katexCssUri = webview.asWebviewUri(
+    vscode.Uri.joinPath(distUri, 'katex', 'katex.min.css')
+  )
+
+  const csp = [
+    `default-src 'none'`,
+    `style-src ${webview.cspSource} 'unsafe-inline'`,
+    `font-src ${webview.cspSource}`,
+    `img-src ${webview.cspSource} data:`,
+    `script-src 'nonce-${nonce}'`,
+  ].join('; ')
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="${csp}" />
+  <title>WriTeX</title>
+  <link rel="stylesheet" href="${katexCssUri}" />
+  <link rel="stylesheet" href="${styleUri}" />
+</head>
+<body>
+  <header id="writex-topbar" class="writex-topbar"></header>
+  <div class="writex-workspace">
+    <aside id="writex-outline" class="writex-outline" aria-label="Document Outline"></aside>
+    <main class="writex-shell">
+      <div class="writex-page">
+        <div id="writex-starter" class="writex-starter"></div>
+        <div id="writex-editor"></div>
+      </div>
+    </main>
+  </div>
+  <footer id="writex-footer" class="writex-footer"></footer>
+  <script nonce="${nonce}" src="${scriptUri}"></script>
+</body>
+</html>`
 }
 
 export abstract class BaseTextEditorProvider implements vscode.CustomTextEditorProvider {

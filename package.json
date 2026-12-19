@@ -6,6 +6,10 @@
   "icon": "media/icon.png",
   "version": "0.4.0",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kartik0trivedi/WriTeX.git"
+  },
   "engines": {
     "vscode": "^1.95.0"
   },
@@ -77,6 +81,21 @@
         "command": "writex.insertCitation",
         "title": "WriTeX: Insert Citation from Zotero",
         "icon": "$(quote)"
+      },
+      {
+        "command": "writex.startLiveSession",
+        "title": "WriTeX: Start Live Session",
+        "icon": "$(broadcast)"
+      },
+      {
+        "command": "writex.joinLiveSession",
+        "title": "WriTeX: Join Live Session",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "writex.stopLiveSession",
+        "title": "WriTeX: Stop / Leave Live Session",
+        "icon": "$(debug-stop)"
       }
     ],
     "keybindings": [
@@ -244,13 +263,18 @@
     "@lezer/common": "^1.2.3",
     "@lezer/highlight": "^1.2.1",
     "@lezer/lr": "^1.4.2",
-    "katex": "^0.16.21"
+    "@noble/post-quantum": "^0.8.0",
+    "katex": "^0.16.21",
+    "ws": "^8.23.4",
+    "y-codemirror.next": "^0.3.6",
+    "yjs": "^13.6.33"
   },
   "devDependencies": {
     "@lezer/generator": "^1.7.3",
     "@types/katex": "^0.16.7",
     "@types/node": "^22.15.0",
     "@types/vscode": "^1.95.0",
+    "@types/ws": "^8.18.2",
     "esbuild": "^0.25.0",
     "typescript": "^5.8.2",
     "vitest": "^3.1.1"

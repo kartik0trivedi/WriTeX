@@ -63,6 +63,31 @@ export interface LayoutReport {
   suggesting: boolean
 }
 
+export interface LiveSessionPeer {
+  peerId: string
+  authorId: string
+  name: string
+  role: 'editor' | 'suggest'
+  color: number
+}
+
+export type LiveSessionState =
+  | { mode: 'idle' }
+  | {
+      mode: 'hosting'
+      fileName: string
+      joinCode: string
+      lanMode: boolean
+      peers: LiveSessionPeer[]
+    }
+  | {
+      mode: 'guest'
+      fileName: string
+      hostName: string
+      role: 'editor' | 'suggest'
+      peers: LiveSessionPeer[]
+    }
+
 export type HostToWebviewMessage =
   | {
       type: 'init'
@@ -113,6 +138,17 @@ export type HostToWebviewMessage =
   | { type: 'requestLayoutReport' }
   | { type: 'insertText'; text: string }
   | { type: 'setSuggesting'; on: boolean }
+  | { type: 'liveState'; state: LiveSessionState }
+  | {
+      type: 'remoteCursor'
+      peerId: string
+      authorId: string
+      name: string
+      color: number
+      cursor: number
+      anchor: number
+    }
+  | { type: 'removeRemoteCursor'; peerId: string }
 
 export type WebviewToHostMessage =
   | { type: 'ready' }
@@ -129,3 +165,8 @@ export type WebviewToHostMessage =
   | { type: 'openInclude'; command: string; target: string }
   | { type: 'ensureReviewSetup' }
   | { type: 'insertCitation' }
+  | {
+      type: 'liveAction'
+      action: 'start' | 'join' | 'stop' | 'copyJoinCode' | 'kick'
+      peerId?: string
+    }

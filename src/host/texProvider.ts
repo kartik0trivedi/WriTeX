@@ -4,6 +4,7 @@ import type { HostToWebviewMessage, WebviewToHostMessage } from '../shared/messa
 import { BaseTextEditorProvider } from './baseTextProvider'
 import { TEX_VIEW_TYPE } from './editorToggle'
 import { notifyLatexWorkshopOnSave } from './latexBridge'
+import type { LiveSessionManager } from './liveSessionManager'
 import { collectStyleRulesForDocument } from './packageIntrospector'
 import { ResourceResolver } from './resourceResolver'
 import type { WritexSidebarProvider } from './sidebar'
@@ -12,13 +13,18 @@ import { collectWorkspaceCompletions } from './workspaceIndex'
 export class TexEditorProvider extends BaseTextEditorProvider {
   constructor(
     context: vscode.ExtensionContext,
-    private readonly sidebar: WritexSidebarProvider
+    private readonly sidebar: WritexSidebarProvider,
+    private readonly liveSessions: LiveSessionManager
   ) {
     super(context)
   }
 
-  static register(context: vscode.ExtensionContext, sidebar: WritexSidebarProvider): vscode.Disposable {
-    const provider = new TexEditorProvider(context, sidebar)
+  static register(
+    context: vscode.ExtensionContext,
+    sidebar: WritexSidebarProvider,
+    liveSessions: LiveSessionManager
+  ): vscode.Disposable {
+    const provider = new TexEditorProvider(context, sidebar, liveSessions)
     return vscode.window.registerCustomEditorProvider(TEX_VIEW_TYPE, provider, {
       webviewOptions: { retainContextWhenHidden: true },
       supportsMultipleEditorsPerDocument: true,
@@ -65,6 +71,7 @@ export class TexEditorProvider extends BaseTextEditorProvider {
     })
 
     const sidebarRegistration = this.sidebar.registerPanel(panel, document)
+    const liveRegistration = this.liveSessions.registerPanel(panel, document)
     const grammarDisposable = this.sidebar.onDidChangeGrammar(() => {
       void pushStyleRules()
     })
@@ -72,16 +79,18 @@ export class TexEditorProvider extends BaseTextEditorProvider {
     panel.onDidDispose(() => {
       saveDisposable.dispose()
       sidebarRegistration.dispose()
+      liveRegistration.dispose()
       grammarDisposable.dispose()
     })
   }
 
   protected override observeMessage(
-    _document: vscode.TextDocument,
+    document: vscode.TextDocument,
     panel: vscode.WebviewPanel,
     message: WebviewToHostMessage
   ): void {
     this.sidebar.observeEditorMessage(panel, message)
+    this.liveSessions.observeEditorMessage(document, panel, message)
   }
 
   protected getExtraResourceRoots(document: vscode.TextDocument): vscode.Uri[] {

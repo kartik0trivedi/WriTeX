@@ -1,5 +1,6 @@
 import { redo, undo } from '@codemirror/commands'
 import type { EditorView } from '@codemirror/view'
+import type { LiveSessionState } from '../../shared/messages'
 import {
   type BeamerAspect,
   type BeamerTheme,
@@ -38,10 +39,12 @@ export interface TopToolbarCallbacks {
   onMarkupView: (markup: 'all' | 'simple' | 'none') => void
   onRunCommand: (command: 'toggleSource' | 'buildPdf' | 'viewPdf') => void
   onPickImage: () => Promise<string | undefined>
+  onLiveAction: (action: 'start' | 'join' | 'stop' | 'copyJoinCode' | 'kick', peerId?: string) => void
 }
 
 export interface TopToolbarHandle {
   openPageSetup: () => void
+  setLiveState: (state: LiveSessionState) => void
 }
 
 // Clean 16x16 monochrome SVG icons (VS Code Codicon / Vditor aesthetic)
@@ -683,6 +686,169 @@ function createRefPickerDropdown(
   return { element: wrap, trigger }
 }
 
+function createLiveSessionDropdown(
+  callbacks: TopToolbarCallbacks,
+  closeAll: (except?: HTMLElement) => void
+): { element: HTMLElement; setState: (state: LiveSessionState) => void } {
+  const wrap = document.createElement('div')
+  wrap.className = 'wx-dropdown'
+
+  const menu = document.createElement('div')
+  menu.className = 'wx-dropdown-menu wx-popover wx-live-popover'
+
+  const trigger = document.createElement('button')
+  trigger.type = 'button'
+  trigger.className = 'wx-tb-btn wx-topbar-btn wx-live-btn'
+  trigger.title = 'Live collaborative session'
+  trigger.setAttribute('aria-label', 'Live session')
+
+  const dot = document.createElement('span')
+  dot.className = 'wx-live-dot'
+  const label = document.createElement('span')
+  label.className = 'wx-btn-text'
+  label.textContent = 'Live'
+  trigger.append(dot, label)
+
+  let currentState: LiveSessionState = { mode: 'idle' }
+
+  const renderMenu = () => {
+    menu.textContent = ''
+    if (currentState.mode === 'idle') {
+      const title = document.createElement('div')
+      title.className = 'wx-popover-title'
+      title.textContent = 'Live Session'
+      const startBtn = document.createElement('button')
+      startBtn.type = 'button'
+      startBtn.className = 'wx-float-menu-item'
+      startBtn.innerHTML = '<span>Start Live Session</span><span class="wx-float-menu-hint">Host</span>'
+      startBtn.addEventListener('mousedown', (e) => {
+        e.preventDefault()
+        menu.classList.remove('wx-dropdown-open')
+        callbacks.onLiveAction('start')
+      })
+      const joinBtn = document.createElement('button')
+      joinBtn.type = 'button'
+      joinBtn.className = 'wx-float-menu-item'
+      joinBtn.innerHTML = '<span>Join Live Session</span><span class="wx-float-menu-hint">Key</span>'
+      joinBtn.addEventListener('mousedown', (e) => {
+        e.preventDefault()
+        menu.classList.remove('wx-dropdown-open')
+        callbacks.onLiveAction('join')
+      })
+      menu.append(title, startBtn, joinBtn)
+      return
+    }
+
+    if (currentState.mode === 'hosting') {
+      const title = document.createElement('div')
+      title.className = 'wx-popover-title'
+      title.textContent = `Hosting · ${currentState.fileName}`
+      menu.appendChild(title)
+
+      if (currentState.lanMode) {
+        const warn = document.createElement('div')
+        warn.className = 'wx-live-warn'
+        warn.textContent = 'LAN mode (unencrypted ws://)'
+        menu.appendChild(warn)
+      }
+
+      if (currentState.peers.length === 0) {
+        const empty = document.createElement('div')
+        empty.className = 'wx-ref-empty'
+        empty.textContent = 'No guests connected yet.'
+        menu.appendChild(empty)
+      } else {
+        for (const peer of currentState.peers) {
+          const row = document.createElement('div')
+          row.className = 'wx-live-peer-row'
+          const name = document.createElement('span')
+          name.textContent = `${peer.name} [${peer.authorId}]`
+          const kick = document.createElement('button')
+          kick.type = 'button'
+          kick.className = 'wx-table-action-btn'
+          kick.textContent = 'Kick'
+          kick.addEventListener('mousedown', (e) => {
+            e.preventDefault()
+            callbacks.onLiveAction('kick', peer.peerId)
+          })
+          row.append(name, kick)
+          menu.appendChild(row)
+        }
+      }
+
+      const actions = document.createElement('div')
+      actions.className = 'wx-live-actions'
+      const copyBtn = document.createElement('button')
+      copyBtn.type = 'button'
+      copyBtn.className = 'wx-primary-btn'
+      copyBtn.textContent = 'Copy Join Code'
+      copyBtn.addEventListener('mousedown', (e) => {
+        e.preventDefault()
+        menu.classList.remove('wx-dropdown-open')
+        callbacks.onLiveAction('copyJoinCode')
+      })
+      const stopBtn = document.createElement('button')
+      stopBtn.type = 'button'
+      stopBtn.className = 'wx-table-action-btn wx-live-stop'
+      stopBtn.textContent = 'Stop'
+      stopBtn.addEventListener('mousedown', (e) => {
+        e.preventDefault()
+        menu.classList.remove('wx-dropdown-open')
+        callbacks.onLiveAction('stop')
+      })
+      actions.append(copyBtn, stopBtn)
+      menu.appendChild(actions)
+      return
+    }
+
+    // Guest mode
+    const title = document.createElement('div')
+    title.className = 'wx-popover-title'
+    title.textContent = `Joined · ${currentState.hostName}`
+    const meta = document.createElement('div')
+    meta.className = 'wx-ref-empty'
+    meta.textContent =
+      currentState.role === 'suggest' ? 'Role: Suggest / Comment only' : 'Role: Editor'
+    const leaveBtn = document.createElement('button')
+    leaveBtn.type = 'button'
+    leaveBtn.className = 'wx-table-action-btn wx-live-stop'
+    leaveBtn.textContent = 'Leave Session'
+    leaveBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault()
+      menu.classList.remove('wx-dropdown-open')
+      callbacks.onLiveAction('stop')
+    })
+    menu.append(title, meta, leaveBtn)
+  }
+
+  const setState = (state: LiveSessionState) => {
+    currentState = state
+    trigger.classList.toggle('wx-live-hosting', state.mode === 'hosting')
+    trigger.classList.toggle('wx-live-guest', state.mode === 'guest')
+    if (state.mode === 'hosting') {
+      label.textContent = `Live · ${state.peers.length}`
+    } else if (state.mode === 'guest') {
+      label.textContent = 'Joined'
+    } else {
+      label.textContent = 'Live'
+    }
+    if (menu.classList.contains('wx-dropdown-open')) {
+      renderMenu()
+    }
+  }
+
+  trigger.addEventListener('mousedown', (event) => {
+    event.preventDefault()
+    const opening = !menu.classList.contains('wx-dropdown-open')
+    closeAll(menu)
+    if (opening) renderMenu()
+    menu.classList.toggle('wx-dropdown-open', opening)
+  })
+
+  wrap.append(trigger, menu)
+  return { element: wrap, setState }
+}
+
 export function mountTopToolbar(
   container: HTMLElement,
   view: EditorView,
@@ -777,6 +943,7 @@ export function mountTopToolbar(
 
   const pageSetup = createPageSetupDropdown(view, closeAll)
   const blockStyle = createBlockStyleDropdown(view, closeAll)
+  const liveSession = createLiveSessionDropdown(callbacks, closeAll)
 
   const boldBtn = createIconButton(ICONS.bold, 'Bold (Cmd/Ctrl+B)', () => wrapSelection(view, '\\textbf{', '}'))
   const italicBtn = createIconButton(ICONS.italic, 'Italic (Cmd/Ctrl+I)', () => wrapSelection(view, '\\textit{', '}'))
@@ -877,6 +1044,8 @@ export function mountTopToolbar(
       view.focus()
     }),
     createSep(),
+    liveSession.element,
+    createSep(),
     createIconButton(
       ICONS.pdf,
       'Build PDF (Cmd/Ctrl+Alt+B)',
@@ -892,5 +1061,8 @@ export function mountTopToolbar(
   )
 
   container.appendChild(inner)
-  return { openPageSetup: pageSetup.open }
+  return {
+    openPageSetup: pageSetup.open,
+    setLiveState: liveSession.setState,
+  }
 }

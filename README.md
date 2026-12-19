@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="media/logo.svg" alt="WriTeX logo" width="96" height="96" />
+  <img src="media/icon.png" alt="WriTeX logo" width="96" height="96" />
 </p>
 
 <h1 align="center">WriTeX — Visual LaTeX Editor for VS Code</h1>
