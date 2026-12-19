@@ -247,7 +247,7 @@
     "generate:parser": "node scripts/generate-parser.mjs",
     "build": "npm run generate:parser && node scripts/build.mjs",
     "watch": "npm run generate:parser && node scripts/build.mjs --watch",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "npm run generate:parser && tsc --noEmit",
     "pretest": "npm run generate:parser",
     "test": "vitest run",
     "check": "npm run typecheck && npm test && npm run build",
