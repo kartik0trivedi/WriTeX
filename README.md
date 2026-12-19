@@ -22,12 +22,12 @@ WriTeX has two goals:
 
 WriTeX uses standard LaTeX packages for formatting, page setup, and review marks. Make sure your TeX distribution has these packages installed (included in full TeX Live / MacTeX installs, or installed on demand by MiKTeX):
 
-| Feature | Required LaTeX Packages |
-| --- | --- |
-| Comments and Suggest mode (tracked changes) | `changes` (added automatically on your first comment or suggestion) |
-| Page Setup (paper size, margins, line spacing) | `geometry`, `setspace` |
-| Math, images, and hyperlinks | `amsmath`, `amssymb`, `graphicx`, `hyperref` |
-| Starter templates (optional) | `apa7`, `babel`, `csquotes`, `biblatex` (APA 7); `beamer` (slides); `booktabs` (tables) |
+| Feature                                        | Required LaTeX Packages                                                                             |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Comments and Suggest mode (tracked changes)    | `changes` (added automatically on your first comment or suggestion)                               |
+| Page Setup (paper size, margins, line spacing) | `geometry`, `setspace`                                                                          |
+| Math, images, and hyperlinks                   | `amsmath`, `amssymb`, `graphicx`, `hyperref`                                                |
+| Starter templates (optional)                   | `apa7`, `babel`, `csquotes`, `biblatex` (APA 7); `beamer` (slides); `booktabs` (tables) |
 
 ## Quick Start
 
@@ -65,7 +65,7 @@ Switch back to raw LaTeX source at any time with the **Source** button or `Cmd+A
 - **Markup views:** Switch between **All markup**, **Simple markup**, and **No markup** from the top bar.
 - **Git-ready author identity:** WriTeX reads your name from `writex.review.authorName`, then `git config user.name`, then your system username. Everything saves as standard LaTeX so Git diffs stay clean.
 
-### Extensible Grammar (Custom Commands and Packages)
+### Extensible Visual Grammar (Custom Commands and Packages)
 
 LaTeX classes and packages often define custom commands (for example in `apa7`, CV templates, or journal styles). WriTeX lets you extend its visual grammar without changing code:
 
