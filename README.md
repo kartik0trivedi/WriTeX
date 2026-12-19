@@ -1,6 +1,12 @@
-# WriTeX — Visual LaTeX Editor for VS Code
+<p align="center">
+  <img src="media/logo.svg" alt="WriTeX logo" width="96" height="96" />
+</p>
 
-WriTeX is a free, MIT-licensed visual LaTeX editor for VS Code and clones.
+<h1 align="center">WriTeX — Visual LaTeX Editor for VS Code</h1>
+
+<p align="center">
+  A free, MIT-licensed visual LaTeX editor for VS Code and clones.
+</p>
 
 ## Why WriTeX
 
