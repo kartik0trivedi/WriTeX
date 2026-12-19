@@ -2,14 +2,31 @@
   "name": "writex",
   "publisher": "writex",
   "displayName": "WriTeX — Visual LaTeX Editor",
-  "description": "A clean, distraction-free visual LaTeX editor for VS Code combining instant live preview with lossless .tex editing.",
+  "description": "Free, local-first visual / WYSIWYG LaTeX editor for VS Code & VSCodium — a serverless Overleaf alternative with Word-style margin comments, Git workflows, Zotero, and encrypted P2P live collaboration.",
   "icon": "media/icon.png",
   "version": "0.5.1",
   "license": "MIT",
+  "homepage": "https://github.com/kartik0trivedi/WriTeX#readme",
   "repository": {
     "type": "git",
     "url": "https://github.com/kartik0trivedi/WriTeX.git"
   },
+  "keywords": [
+    "latex",
+    "tex",
+    "wysiwyg",
+    "visual-latex",
+    "overleaf-alternative",
+    "academic-writing",
+    "katex",
+    "zotero",
+    "bibtex",
+    "track-changes",
+    "comments",
+    "collaboration",
+    "p2p",
+    "vscodium"
+  ],
   "engines": {
     "vscode": "^1.95.0"
   },

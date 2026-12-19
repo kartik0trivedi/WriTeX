@@ -5,7 +5,14 @@
 <h1 align="center">WriTeX — Visual LaTeX Editor for VS Code</h1>
 
 <p align="center">
-  A free, MIT-licensed visual LaTeX editor for VS Code and clones.
+  A free, open-source <strong>WYSIWYG / visual LaTeX editor</strong> for <strong>VS Code</strong> and <strong>VSCodium</strong> — a local-first, serverless <strong>Overleaf alternative</strong> with Word-style margin comments, Git workflows, and encrypted P2P live collaboration.
+</p>
+
+<p align="center">
+  <a href="https://open-vsx.org/extension/writex/writex"><img src="https://img.shields.io/open-vsx/v/writex/writex?label=Open%20VSX&color=blue" alt="Open VSX Version" /></a>
+  <a href="https://github.com/kartik0trivedi/WriTeX/releases"><img src="https://img.shields.io/github/v/release/kartik0trivedi/WriTeX?label=Release" alt="GitHub Release" /></a>
+  <a href="https://github.com/kartik0trivedi/WriTeX/actions/workflows/ci.yml"><img src="https://github.com/kartik0trivedi/WriTeX/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License" /></a>
 </p>
 
 ## Why WriTeX
@@ -27,7 +34,7 @@ WriTeX is not meant to replace every writing tool. Each approach comes with real
 
 | Dimension | Microsoft Word / Google Docs | WriTeX (LaTeX + Git) |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **File format & versioning** | `.docx` is a compressed ZIP archive (hard to diff in Git). Google Docs has effortless built-in history, but it lives inside Google's platform. | Plain-text `.tex` files work naturally with **Git** (clean diffs, branches, offline history). The flip side: Git takes more setup than Google Docs' automatic history. Git adds one things for the team to lean. |
+| **File format & versioning** | `.docx` is a compressed ZIP archive (hard to diff in Git). Google Docs has effortless built-in history, but it lives inside Google's platform. | Plain-text `.tex` files work naturally with **Git** (clean diffs, branches, offline history). The flip side: Git takes more setup than Google Docs' automatic history and adds one more thing for the team to learn. |
 | **Math, citations & layout** | Fast for freeform layout and everyday documents; math and large bibliographies can get fragile. | Strong for equations, cross-references, BibTeX/Zotero citations, and journal classes, while keeping a Word-like visual editing surface. |
 | **Comments & review** | Mature margin comments and Track Changes that almost everyone already knows. | Brings Word-style margin comments and Suggest mode into `.tex` via the standard `changes` package, though non-LaTeX co-authors may still prefer `.docx` or Google Docs for quick reviews. |
 
@@ -61,15 +68,23 @@ WriTeX uses standard LaTeX packages for formatting, page setup, and review marks
 
 ## Install
 
+### VSCodium, Antigravity, Cursor & Open VSX Editors (Recommended)
+
+Search for **`WriTeX`** in the Extensions panel (`Cmd+Shift+X` / `Ctrl+Shift+X`), or install directly from [Open VSX (`writex.writex`)](https://open-vsx.org/extension/writex/writex):
+
+```bash
+codium --install-extension writex.writex
+```
+
+### Microsoft VS Code (via VSIX)
+
 1. Download the latest `writex-*.vsix` file from [GitHub Releases](https://github.com/kartik0trivedi/WriTeX/releases).
-2. In VS Code or VSCodium, open the **Extensions** panel (`Cmd+Shift+X` / `Ctrl+Shift+X`).
-3. Click **`•••`** (top right of the Extensions panel) → **Install from VSIX…** and select the downloaded file.
+2. Open the **Extensions** panel (`Cmd+Shift+X` / `Ctrl+Shift+X`) → click **`•••`** → **Install from VSIX…** and select the file.
 
 Or install from the terminal:
 
 ```bash
-code --install-extension writex-0.5.0.vsix        # VS Code
-codium --install-extension writex-0.5.0.vsix      # VSCodium
+code --install-extension writex-0.5.1.vsix
 ```
 
 ## Quick Start
@@ -151,6 +166,20 @@ No single editor can hardcode every LaTeX package, journal class, or custom macr
 | Build PDF (via LaTeX Workshop)     | `Cmd+Alt+B`                     | `Ctrl+Alt+B`                     |
 | Insert citation from Zotero        | `Cmd+Alt+C`                     | `Ctrl+Alt+C`                     |
 | Bold / Italic / Code / Inline Math | `Cmd+B` / `I` / `E` / `M` | `Ctrl+B` / `I` / `E` / `M` |
+
+## FAQ
+
+**Is WriTeX a free alternative to Overleaf?**  
+Yes — WriTeX is MIT-licensed and runs locally on your own machine with no account or compile-time limits. It pairs Git (for async work) with host-led, end-to-end encrypted Live Sessions (for real-time co-editing).
+
+**Does WriTeX reformat or lock in my `.tex` files?**  
+No. WriTeX edits your `.tex` file directly and losslessly, using standard LaTeX commands and the `changes` package for comments and tracked edits. You can switch to raw LaTeX source at any time (`Cmd+Alt+E` / `Ctrl+Alt+E`).
+
+**Does WriTeX work with LaTeX Workshop and Zotero?**  
+Yes. WriTeX triggers LaTeX Workshop for PDF compilation and preview, and connects to Zotero via Better BibTeX (`Cmd+Alt+C` / `Ctrl+Alt+C`) to insert citations and update your `.bib` file.
+
+**Can co-authors edit a document without installing VS Code or LaTeX?**  
+Yes. In a Live Session, co-authors can open your session link directly in Chrome, Safari, or Firefox, edit or comment in the visual editor, and view the Host's compiled PDF with zero installation.
 
 ## Contributing
 
