@@ -4,7 +4,7 @@
   "displayName": "WriTeX — Visual LaTeX Editor",
   "description": "A clean, distraction-free visual LaTeX editor for VS Code combining instant live preview with lossless .tex editing.",
   "icon": "media/icon.png",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "license": "MIT",
   "repository": {
     "type": "git",
