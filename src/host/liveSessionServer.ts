@@ -1,5 +1,8 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
+import * as fs from 'node:fs/promises'
+import * as http from 'node:http'
 import * as os from 'node:os'
+import * as path from 'node:path'
 import * as Y from 'yjs'
 import { WebSocket, WebSocketServer } from 'ws'
 import {
@@ -9,6 +12,11 @@ import {
   formatCoAuthoredBy,
   resolvePeerIdentity,
 } from '../shared/collaborators'
+import {
+  type LiveFolderFile,
+  resolveSafeAssetPath,
+  ytextKeyForLiveFile,
+} from '../shared/liveFolder'
 import {
   type EncryptedFrame,
   type HostHandshakeState,
@@ -25,6 +33,7 @@ export interface ConnectedPeerInfo {
   role: PeerRole
   color: number
   isKnown: boolean
+  activeFile?: string
 }
 
 export interface ApprovalRequest {
@@ -54,10 +63,22 @@ export interface LiveSessionServerOptions {
   maxPeers?: number
   /** Idle auto-shutdown in ms (default 2 hours). */
   idleTimeoutMs?: number
+  /** Optional path to extension `dist/` folder for serving zero-install Browser Guest UI. */
+  staticDistDir?: string
+  /** Optional path to Host's compiled `.pdf` file (served read-only to admitted guests). */
+  pdfPath?: string
+  /** Optional designated Folder root for multi-file Folder Live Sharing. */
+  folderRootDir?: string
+  /** Display name of the shared Folder (e.g. `paper`). */
+  folderName?: string
+  /** Relative path of the primary entry `.tex` file inside `folderRootDir` (defaults to `fileName`). */
+  entryRelPath?: string
+  /** Additional editable LaTeX/BibTeX files in the shared Folder. */
+  additionalFiles?: readonly LiveFolderFile[]
   /** Host Admit / Deny callback. */
   onApprovalRequest: (req: ApprovalRequest) => Promise<PeerRole | 'deny'>
-  /** Called whenever a remote peer mutates the Yjs document. */
-  onRemoteDocChange: (newText: string, peer: ConnectedPeerInfo) => void
+  /** Called whenever a remote peer mutates a shared Yjs document. */
+  onRemoteDocChange: (newText: string, peer: ConnectedPeerInfo, filePath?: string) => void
   /** Called whenever a remote peer updates its cursor/selection. */
   onPeerAwareness?: (cursor: {
     peerId: string
@@ -66,7 +87,10 @@ export interface LiveSessionServerOptions {
     color: number
     cursor: number
     anchor: number
+    file?: string
   }) => void
+  /** Called whenever an admitted peer disconnects or is kicked. */
+  onPeerDisconnected?: (peerId: string) => void
   /** Called whenever the admitted peer roster changes. */
   onPeersChanged?: (peers: ConnectedPeerInfo[]) => void
   /** Called whenever the session auto-closes due to idle timeout. */
@@ -137,6 +161,8 @@ interface InternalPeer {
   info: ConnectedPeerInfo
   admitted: boolean
   stats: PeerEditStats
+  cursor: number
+  anchor: number
 }
 
 /**
@@ -186,10 +212,167 @@ const MAX_AUTH_FAILS_PER_MIN = 5
  * - Host Admit / Deny gate before any document state is sent
  * - Single `.tex` document scope only (zero filesystem access)
  */
+const STATIC_MIME: Record<string, string> = {
+  '.js': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.ttf': 'font/ttf',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.pdf': 'application/pdf',
+}
+
+function buildBrowserGuestHtml(fileName: string): string {
+  const safeName = fileName.replace(/[&<>"']/g, (ch) =>
+    ch === '&' ? '&amp;' : ch === '<' ? '&lt;' : ch === '>' ? '&gt;' : ch === '"' ? '&quot;' : '&#39;'
+  )
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WriTeX Live — ${safeName}</title>
+  <link rel="stylesheet" href="/assets/katex/katex.min.css" />
+  <link rel="stylesheet" href="/assets/webview.css" />
+  <style>
+    :root {
+      --vscode-editor-background: #ffffff;
+      --vscode-editor-foreground: #1f2328;
+      --vscode-descriptionForeground: #59636e;
+      --vscode-textLink-foreground: #0969da;
+      --vscode-editorWidget-background: #f6f8fa;
+      --vscode-editorWidget-border: rgba(31, 35, 40, 0.18);
+      --vscode-menu-background: #ffffff;
+      --vscode-menu-foreground: #1f2328;
+      --vscode-input-background: #ffffff;
+      --vscode-input-foreground: #1f2328;
+      --vscode-input-border: rgba(31, 35, 40, 0.25);
+      --vscode-button-background: #0969da;
+      --vscode-button-foreground: #ffffff;
+      --vscode-button-hoverBackground: #0550ae;
+      --vscode-focusBorder: #0969da;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --vscode-editor-background: #1e1e1e;
+        --vscode-editor-foreground: #d4d4d4;
+        --vscode-descriptionForeground: #9a9a9a;
+        --vscode-textLink-foreground: #4da3ff;
+        --vscode-editorWidget-background: #252526;
+        --vscode-editorWidget-border: rgba(255, 255, 255, 0.16);
+        --vscode-menu-background: #252526;
+        --vscode-menu-foreground: #d4d4d4;
+        --vscode-input-background: #2d2d2d;
+        --vscode-input-foreground: #e0e0e0;
+        --vscode-input-border: rgba(255, 255, 255, 0.2);
+        --vscode-button-background: #0e639c;
+        --vscode-button-foreground: #ffffff;
+        --vscode-button-hoverBackground: #1177bb;
+        --vscode-focusBorder: #4da3ff;
+      }
+    }
+    #wx-guest-gate {
+      position: fixed; inset: 0; z-index: 2000;
+      display: flex; align-items: center; justify-content: center;
+      background: var(--vscode-editor-background);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+    #wx-guest-gate.hidden { display: none; }
+    .wx-gate-card {
+      width: 100%; max-width: 360px; padding: 24px; border-radius: 12px;
+      border: 1px solid var(--vscode-editorWidget-border);
+      background: var(--vscode-editorWidget-background);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
+    }
+    .wx-gate-card h2 { margin: 0 0 6px; font-size: 18px; }
+    .wx-gate-sub { margin: 0 0 16px; font-size: 13px; color: var(--vscode-descriptionForeground); }
+    .wx-gate-input {
+      width: 100%; box-sizing: border-box; padding: 9px 11px; border-radius: 6px;
+      border: 1px solid var(--vscode-input-border);
+      background: var(--vscode-input-background); color: var(--vscode-input-foreground);
+      font-size: 14px; margin-bottom: 12px;
+    }
+    .wx-gate-btn {
+      width: 100%; padding: 9px 14px; border: none; border-radius: 6px;
+      background: var(--vscode-button-background); color: var(--vscode-button-foreground);
+      font-size: 14px; font-weight: 600; cursor: pointer;
+    }
+    .wx-gate-btn:hover { background: var(--vscode-button-hoverBackground); }
+    .wx-gate-status { margin-top: 12px; font-size: 12.5px; color: var(--vscode-descriptionForeground); min-height: 18px; }
+    .wx-gate-status.err { color: #e5534b; }
+    #wx-guest-files {
+      width: 220px; flex-shrink: 0; overflow-y: auto;
+      border-right: 1px solid var(--vscode-editorWidget-border);
+      background: var(--vscode-editorWidget-background);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      font-size: 12.5px;
+      padding: 10px 8px;
+      box-sizing: border-box;
+    }
+    #wx-guest-files.hidden { display: none; }
+    .wx-gf-title {
+      font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+      color: var(--vscode-descriptionForeground); padding: 2px 6px 8px;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .wx-gf-item {
+      display: flex; align-items: center; gap: 6px; width: 100%;
+      border: 0; background: transparent; color: inherit; cursor: pointer;
+      padding: 5px 8px; border-radius: 5px; text-align: left; font: inherit;
+    }
+    .wx-gf-item:hover { background: rgba(127, 127, 127, 0.14); }
+    .wx-gf-item.active {
+      background: color-mix(in srgb, var(--vscode-textLink-foreground, #005fb8) 16%, transparent);
+      color: var(--vscode-textLink-foreground, #005fb8);
+      font-weight: 600;
+    }
+    .wx-gf-name {
+      flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+    }
+    .wx-gf-dots { display: inline-flex; gap: 3px; flex-shrink: 0; }
+    .wx-gf-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+  </style>
+</head>
+<body>
+  <div id="wx-guest-gate">
+    <div class="wx-gate-card">
+      <h2>Join WriTeX Live</h2>
+      <p class="wx-gate-sub">Document: <strong>${safeName}</strong> · Hybrid PQ E2E encrypted</p>
+      <form id="wx-gate-form">
+        <input id="wx-guest-name" class="wx-gate-input" type="text" placeholder="Your name (e.g. Chandra Shekhar Azad)" required autofocus />
+        <button id="wx-gate-submit" class="wx-gate-btn" type="submit">Request to Join</button>
+      </form>
+      <div id="wx-gate-status" class="wx-gate-status"></div>
+    </div>
+  </div>
+  <header id="writex-topbar" class="writex-topbar"></header>
+  <div class="writex-workspace">
+    <aside id="wx-guest-files" class="hidden" aria-label="Shared Folder Files"></aside>
+    <aside id="writex-outline" class="writex-outline" aria-label="Document Outline"></aside>
+    <main class="writex-shell">
+      <div class="writex-page">
+        <div id="writex-starter" class="writex-starter"></div>
+        <div id="writex-editor"></div>
+      </div>
+    </main>
+  </div>
+  <footer id="writex-footer" class="writex-footer"></footer>
+  <script src="/assets/browserGuest.js"></script>
+  <script src="/assets/webview.js"></script>
+</body>
+</html>`
+}
+
 export class LiveSessionServer {
   readonly token: string
+  readonly pdfToken: string
   readonly ydoc: Y.Doc
   readonly ytext: Y.Text
+  private httpServer: http.Server | null = null
   private wss: WebSocketServer | null = null
   private port = 0
   private readonly peers = new Map<string, InternalPeer>()
@@ -198,18 +381,44 @@ export class LiveSessionServer {
   private readonly bindAddress: '127.0.0.1' | '0.0.0.0'
   private readonly idleTimeoutMs: number
   private idleTimer: ReturnType<typeof setTimeout> | null = null
+  private hostCursor = 0
+  private hostAnchor = 0
+  private hostActiveFile: string
+  readonly entryFile: string
+  readonly scope: 'file' | 'folder'
+  private readonly sharedFiles: string[]
   private closed = false
 
   constructor(private readonly opts: LiveSessionServerOptions) {
     this.token = randomBytes(32).toString('base64url')
+    this.pdfToken = randomBytes(16).toString('base64url')
     this.bindAddress = opts.bindAddress ?? '127.0.0.1'
     this.maxPeers = opts.maxPeers ?? 5
     this.idleTimeoutMs = opts.idleTimeoutMs ?? 2 * 60 * 60 * 1000
+    this.entryFile = opts.entryRelPath ?? opts.fileName
+    this.hostActiveFile = this.entryFile
+    this.scope = opts.folderRootDir ? 'folder' : 'file'
+    this.sharedFiles = [this.entryFile]
     this.ydoc = new Y.Doc()
     this.ytext = this.ydoc.getText('document')
     this.ydoc.transact(() => {
       this.ytext.insert(0, opts.initialText)
+      for (const extra of opts.additionalFiles ?? []) {
+        if (extra.path === this.entryFile) continue
+        if (this.sharedFiles.includes(extra.path)) continue
+        this.sharedFiles.push(extra.path)
+        const yt = this.ydoc.getText(ytextKeyForLiveFile(extra.path, this.entryFile))
+        yt.insert(0, extra.content)
+      }
     }, 'host-init')
+  }
+
+  getSharedFiles(): string[] {
+    return [...this.sharedFiles]
+  }
+
+  getFileText(relPath: string): string {
+    return this.ydoc.getText(ytextKeyForLiveFile(relPath, this.entryFile)).toString()
   }
 
   getPort(): number {
@@ -250,26 +459,149 @@ export class LiveSessionServer {
   async start(): Promise<void> {
     if (this.wss) return
     await new Promise<void>((resolve, reject) => {
-      const server = new WebSocketServer({
-        host: this.bindAddress,
-        port: 0,
+      const httpSrv = http.createServer((req, res) => {
+        void this.handleHttpRequest(req, res)
+      })
+      const wsSrv = new WebSocketServer({
+        server: httpSrv,
         maxPayload: MAX_FRAME_BYTES,
       })
-      server.once('error', reject)
-      server.once('listening', () => {
-        const addr = server.address()
+
+      httpSrv.once('error', reject)
+      httpSrv.listen(0, this.bindAddress, () => {
+        const addr = httpSrv.address()
         if (addr && typeof addr === 'object') {
           this.port = addr.port
         }
-        this.wss = server
+        this.httpServer = httpSrv
+        this.wss = wsSrv
         this.resetIdleTimer()
         resolve()
       })
-      server.on('connection', (socket, req) => {
+
+      wsSrv.on('connection', (socket, req) => {
         const ip = req.socket.remoteAddress ?? 'unknown'
         this.handleConnection(socket, ip)
       })
     })
+  }
+
+  private async handleHttpRequest(
+    req: http.IncomingMessage,
+    res: http.ServerResponse
+  ): Promise<void> {
+    if (req.method !== 'GET' || !req.url) {
+      res.writeHead(405)
+      res.end('Method Not Allowed')
+      return
+    }
+    const url = new URL(req.url, 'http://127.0.0.1')
+    const pathname = url.pathname
+
+    // Serve Browser Guest landing page
+    if (pathname === '/' || pathname === '/index.html') {
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      })
+      res.end(buildBrowserGuestHtml(this.opts.fileName))
+      return
+    }
+
+    // Serve Host's compiled PDF (read-only, requires per-session pdfToken sent over E2E WS)
+    if (pathname === '/session.pdf') {
+      const provided = url.searchParams.get('t') ?? ''
+      if (!provided || !safeTokenEqual(provided, this.pdfToken) || !this.opts.pdfPath) {
+        res.writeHead(403)
+        res.end('Forbidden')
+        return
+      }
+      try {
+        const pdfBytes = await fs.readFile(this.opts.pdfPath)
+        res.writeHead(200, {
+          'Content-Type': 'application/pdf',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        })
+        res.end(pdfBytes)
+      } catch {
+        res.writeHead(404)
+        res.end('PDF not built yet — ask the host to click Build PDF.')
+      }
+      return
+    }
+
+    // Serve read-only figure/document assets from the shared Folder (token-gated + realpath contained)
+    if (pathname === '/project-asset') {
+      const provided = url.searchParams.get('t') ?? ''
+      const rel = url.searchParams.get('path') ?? ''
+      if (!provided || !safeTokenEqual(provided, this.pdfToken) || !this.opts.folderRootDir) {
+        res.writeHead(403)
+        res.end('Forbidden')
+        return
+      }
+      const safeFull = await resolveSafeAssetPath(this.opts.folderRootDir, rel)
+      if (!safeFull) {
+        res.writeHead(404)
+        res.end('Asset not found')
+        return
+      }
+      try {
+        const data = await fs.readFile(safeFull)
+        const ext = path.extname(safeFull).toLowerCase()
+        res.writeHead(200, {
+          'Content-Type': STATIC_MIME[ext] ?? 'application/octet-stream',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        })
+        res.end(data)
+      } catch {
+        res.writeHead(404)
+        res.end('Asset not found')
+      }
+      return
+    }
+
+    // Strictly allowlisted static WriTeX webview assets (zero path traversal)
+    if (pathname.startsWith('/assets/') && this.opts.staticDistDir) {
+      const rel = pathname.slice('/assets/'.length)
+      const allowed =
+        rel === 'browserGuest.js' ||
+        rel === 'webview.js' ||
+        rel === 'webview.css' ||
+        rel === 'katex/katex.min.css' ||
+        /^katex\/fonts\/[A-Za-z0-9_.-]+\.(?:woff2|woff|ttf)$/.test(rel)
+      if (!allowed) {
+        res.writeHead(404)
+        res.end('Not Found')
+        return
+      }
+      const fullPath = path.resolve(this.opts.staticDistDir, rel)
+      const distRoot = path.resolve(this.opts.staticDistDir)
+      if (!fullPath.startsWith(distRoot + path.sep)) {
+        res.writeHead(403)
+        res.end('Forbidden')
+        return
+      }
+      try {
+        const data = await fs.readFile(fullPath)
+        const ext = path.extname(fullPath)
+        res.writeHead(200, {
+          'Content-Type': STATIC_MIME[ext] ?? 'application/octet-stream',
+          'Cache-Control': 'public, max-age=300',
+          'X-Content-Type-Options': 'nosniff',
+        })
+        res.end(data)
+      } catch {
+        res.writeHead(404)
+        res.end('Asset not found')
+      }
+      return
+    }
+
+    res.writeHead(404)
+    res.end('Not Found')
   }
 
   /**
@@ -277,8 +609,15 @@ export class LiveSessionServer {
    * the minimal Yjs binary delta to all admitted peers.
    */
   applyHostText(nextText: string): void {
+    this.applyHostFileText(this.entryFile, nextText)
+  }
+
+  /** Applies a Host-side edit for a specific shared relative file path in Folder mode. */
+  applyHostFileText(relPath: string, nextText: string): void {
     if (this.closed) return
-    const current = this.ytext.toString()
+    if (!this.sharedFiles.includes(relPath)) return
+    const targetYText = this.ydoc.getText(ytextKeyForLiveFile(relPath, this.entryFile))
+    const current = targetYText.toString()
     if (current === nextText) return
 
     // Compute minimal prefix/suffix diff
@@ -310,8 +649,8 @@ export class LiveSessionServer {
     this.ydoc.on('update', onUpdate)
     try {
       this.ydoc.transact(() => {
-        if (oldEnd > prefix) this.ytext.delete(prefix, oldEnd - prefix)
-        if (newEnd > prefix) this.ytext.insert(prefix, nextText.slice(prefix, newEnd))
+        if (oldEnd > prefix) targetYText.delete(prefix, oldEnd - prefix)
+        if (newEnd > prefix) targetYText.insert(prefix, nextText.slice(prefix, newEnd))
       }, 'host-edit')
     } finally {
       this.ydoc.off('update', onUpdate)
@@ -320,8 +659,13 @@ export class LiveSessionServer {
   }
 
   /** Broadcasts the Host's cursor/selection awareness to all admitted guests. */
-  broadcastHostAwareness(cursor: number, anchor: number): void {
+  broadcastHostAwareness(cursor: number, anchor: number, file?: string): void {
     if (this.closed) return
+    this.hostCursor = cursor
+    this.hostAnchor = anchor
+    if (file && this.sharedFiles.includes(file)) {
+      this.hostActiveFile = file
+    }
     this.broadcastJson({
       type: 'awareness',
       peerId: 'host',
@@ -330,6 +674,7 @@ export class LiveSessionServer {
       color: 0,
       cursor,
       anchor,
+      file: this.hostActiveFile,
     })
   }
 
@@ -344,6 +689,8 @@ export class LiveSessionServer {
     }
     peer.channel.destroy()
     this.peers.delete(peerId)
+    this.opts.onPeerDisconnected?.(peerId)
+    this.broadcastJson({ type: 'peer_left', peerId })
     this.notifyPeersChanged()
     return true
   }
@@ -372,6 +719,11 @@ export class LiveSessionServer {
       const server = this.wss
       this.wss = null
       await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+    if (this.httpServer) {
+      const httpSrv = this.httpServer
+      this.httpServer = null
+      await new Promise<void>((resolve) => httpSrv.close(() => resolve()))
     }
     return summary
   }
@@ -522,6 +874,8 @@ export class LiveSessionServer {
             charsDeleted: 0,
             sectionsTouched: [],
           },
+          cursor: 0,
+          anchor: 0,
         }
         this.peers.set(peerId, peerRecord)
         this.sendEncrypted(peerRecord, { type: 'waiting_approval' })
@@ -550,6 +904,7 @@ export class LiveSessionServer {
               return
             }
             peerRecord.info.role = decision
+            peerRecord.info.activeFile = this.entryFile
             peerRecord.admitted = true
             const fullState = Buffer.from(Y.encodeStateAsUpdate(this.ydoc)).toString('base64')
             this.sendEncrypted(peerRecord, {
@@ -561,9 +916,50 @@ export class LiveSessionServer {
               assignedAuthorId: peerRecord.info.authorId,
               assignedName: peerRecord.info.name,
               color: peerRecord.info.color,
+              pdfToken: this.opts.pdfPath || this.opts.folderRootDir ? this.pdfToken : undefined,
+              scope: this.scope,
+              folderName: this.opts.folderName,
+              entryFile: this.entryFile,
+              files: this.sharedFiles,
               state: fullState,
               peers: this.getConnectedPeers(),
             })
+            // Immediately hydrate the new peer with the Host's and existing peers' cursors
+            this.sendEncrypted(peerRecord, {
+              type: 'awareness',
+              peerId: 'host',
+              authorId: this.opts.hostAuthor.id,
+              name: this.opts.hostAuthor.name,
+              color: 0,
+              cursor: this.hostCursor,
+              anchor: this.hostAnchor,
+              file: this.hostActiveFile,
+            })
+            for (const [otherId, otherPeer] of this.peers.entries()) {
+              if (otherId === peerId || !otherPeer.admitted) continue
+              this.sendEncrypted(peerRecord, {
+                type: 'awareness',
+                peerId: otherId,
+                authorId: otherPeer.info.authorId,
+                name: otherPeer.info.name,
+                color: otherPeer.info.color,
+                cursor: otherPeer.cursor,
+                anchor: otherPeer.anchor,
+                file: otherPeer.info.activeFile ?? this.entryFile,
+              })
+            }
+            // Announce the newly admitted peer's initial cursor to Host and other peers
+            const initCursor = {
+              peerId,
+              authorId: peerRecord.info.authorId,
+              name: peerRecord.info.name,
+              color: peerRecord.info.color,
+              cursor: peerRecord.cursor,
+              anchor: peerRecord.anchor,
+              file: this.entryFile,
+            }
+            this.opts.onPeerAwareness?.(initCursor)
+            this.broadcastJson({ type: 'awareness', ...initCursor }, peerId)
             this.notifyPeersChanged()
           })
           .catch(() => {
@@ -592,10 +988,13 @@ export class LiveSessionServer {
       if (msg.type === 'yjs_update' && typeof msg.update === 'string') {
         const bytes = Buffer.from(msg.update, 'base64')
         if (bytes.length > MAX_FRAME_BYTES) return
-        const prevLen = this.ytext.length
-        const prevText = this.ytext.toString()
 
-        // Enforce suggest-only role on a scratch clone before mutating authoritative Y.Doc
+        const prevTexts = new Map<string, string>()
+        for (const relPath of this.sharedFiles) {
+          prevTexts.set(relPath, this.getFileText(relPath))
+        }
+
+        // Enforce suggest-only role on a scratch clone across all shared files
         if (peer.info.role === 'suggest') {
           const probe = new Y.Doc()
           Y.applyUpdate(probe, Y.encodeStateAsUpdate(this.ydoc))
@@ -604,13 +1003,18 @@ export class LiveSessionServer {
           } catch {
             return
           }
-          const candidateText = probe.getText('document').toString()
-          if (!isAllowedSuggestEdit(prevText, candidateText)) {
-            this.sendEncrypted(peer, {
-              type: 'rejected_edit',
-              reason: 'Suggest-only role cannot edit prose directly',
-            })
-            return
+          for (const relPath of this.sharedFiles) {
+            const prevText = prevTexts.get(relPath) ?? ''
+            const candidateText = probe
+              .getText(ytextKeyForLiveFile(relPath, this.entryFile))
+              .toString()
+            if (prevText !== candidateText && !isAllowedSuggestEdit(prevText, candidateText)) {
+              this.sendEncrypted(peer, {
+                type: 'rejected_edit',
+                reason: 'Suggest-only role cannot edit prose directly',
+              })
+              return
+            }
           }
         }
 
@@ -620,24 +1024,35 @@ export class LiveSessionServer {
           return
         }
 
-        const nextText = this.ytext.toString()
-        if (nextText.length > MAX_DOC_CHARS) {
+        let totalChars = 0
+        const changedFiles: Array<{ relPath: string; prevText: string; nextText: string }> = []
+        for (const relPath of this.sharedFiles) {
+          const prevText = prevTexts.get(relPath) ?? ''
+          const nextText = this.getFileText(relPath)
+          totalChars += nextText.length
+          if (nextText !== prevText) {
+            changedFiles.push({ relPath, prevText, nextText })
+          }
+        }
+        if (totalChars > MAX_DOC_CHARS) {
           socket.close(4009, 'Document size limit exceeded')
           return
         }
 
-        const delta = nextText.length - prevLen
-        if (delta > 0) peer.stats.charsInserted += delta
-        else if (delta < 0) peer.stats.charsDeleted += Math.abs(delta)
+        for (const { relPath, prevText, nextText } of changedFiles) {
+          const delta = nextText.length - prevText.length
+          if (delta > 0) peer.stats.charsInserted += delta
+          else if (delta < 0) peer.stats.charsDeleted += Math.abs(delta)
 
-        let diffPos = 0
-        const minL = Math.min(prevText.length, nextText.length)
-        while (diffPos < minL && prevText.charCodeAt(diffPos) === nextText.charCodeAt(diffPos)) {
-          diffPos++
-        }
-        const sec = findSectionNearOffset(nextText, diffPos)
-        if (sec && !peer.stats.sectionsTouched.includes(sec)) {
-          peer.stats.sectionsTouched.push(sec)
+          let diffPos = 0
+          const minL = Math.min(prevText.length, nextText.length)
+          while (diffPos < minL && prevText.charCodeAt(diffPos) === nextText.charCodeAt(diffPos)) {
+            diffPos++
+          }
+          const sec = findSectionNearOffset(nextText, diffPos)
+          if (sec && !peer.stats.sectionsTouched.includes(sec)) {
+            peer.stats.sectionsTouched.push(sec)
+          }
         }
 
         this.broadcastJson(
@@ -648,21 +1063,36 @@ export class LiveSessionServer {
           },
           peerId
         )
-        this.opts.onRemoteDocChange(nextText, peer.info)
+        for (const { relPath, nextText } of changedFiles) {
+          this.opts.onRemoteDocChange(nextText, peer.info, relPath)
+        }
         return
       }
 
       if (msg.type === 'awareness' && typeof msg.cursor === 'number') {
+        const anchor = typeof msg.anchor === 'number' ? msg.anchor : msg.cursor
+        const requestedFile =
+          typeof msg.file === 'string' && this.sharedFiles.includes(msg.file)
+            ? msg.file
+            : peer.info.activeFile ?? this.entryFile
+        const fileChanged = peer.info.activeFile !== requestedFile
+        peer.cursor = msg.cursor
+        peer.anchor = anchor
+        peer.info.activeFile = requestedFile
         const cursorPayload = {
           peerId,
           authorId: peer.info.authorId,
           name: peer.info.name,
           color: peer.info.color,
           cursor: msg.cursor,
-          anchor: typeof msg.anchor === 'number' ? msg.anchor : msg.cursor,
+          anchor,
+          file: requestedFile,
         }
         this.opts.onPeerAwareness?.(cursorPayload)
         this.broadcastJson({ type: 'awareness', ...cursorPayload }, peerId)
+        if (fileChanged) {
+          this.notifyPeersChanged()
+        }
       }
     })
 
@@ -676,6 +1106,8 @@ export class LiveSessionServer {
       if (existing) {
         existing.channel.destroy()
         this.peers.delete(peerId)
+        this.opts.onPeerDisconnected?.(peerId)
+        this.broadcastJson({ type: 'peer_left', peerId })
         this.notifyPeersChanged()
       }
     })

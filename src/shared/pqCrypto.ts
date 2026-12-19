@@ -1,33 +1,30 @@
 import {
   createCipheriv,
   createDecipheriv,
-  createPublicKey,
-  diffieHellman,
-  generateKeyPairSync,
   hkdfSync,
-  type KeyObject,
   randomBytes,
 } from 'node:crypto'
+import { x25519 } from '@noble/curves/ed25519.js'
 import { ml_kem768 } from '@noble/post-quantum/ml-kem.js'
 
 const PROTOCOL_INFO = Buffer.from('writex-live-pq-v1', 'utf8')
 const GCM_TAG_LEN = 16
 
 export interface HostHelloPayload {
-  salt: string // base64
-  hostX25519Pub: string // base64 SPKI DER
+  salt: string // base64 16 bytes
+  hostX25519Pub: string // base64 32-byte raw X25519 public key
   hostMlKemPub: string // base64 1184-byte ML-KEM-768 public key
 }
 
 export interface HostHandshakeState {
   hello: HostHelloPayload
-  privateX25519: KeyObject
+  secretX25519: Uint8Array
   secretMlKem: Uint8Array
   salt: Buffer
 }
 
 export interface GuestHandshakeOutput {
-  guestX25519Pub: string // base64 SPKI DER
+  guestX25519Pub: string // base64 32-byte raw X25519 public key
   mlkemCipherText: string // base64 1088-byte ML-KEM-768 ciphertext
   channel: PqChannel
 }
@@ -47,12 +44,12 @@ function buildNonce(dirByte: number, seq: number): Buffer {
 
 function deriveDirectionalKeys(
   pskToken: string,
-  x25519Shared: Buffer,
+  x25519Shared: Uint8Array,
   mlkemShared: Uint8Array,
   salt: Buffer
 ): { hostToGuest: Buffer; guestToHost: Buffer } {
   const pskBytes = Buffer.from(pskToken, 'utf8')
-  const ikm = Buffer.concat([pskBytes, x25519Shared, Buffer.from(mlkemShared)])
+  const ikm = Buffer.concat([pskBytes, Buffer.from(x25519Shared), Buffer.from(mlkemShared)])
   try {
     const derived = Buffer.from(hkdfSync('sha256', ikm, salt, PROTOCOL_INFO, 64))
     return {
@@ -137,18 +134,18 @@ export class PqChannel {
  * Step 1 (Host): generates ephemeral per-connection X25519 + ML-KEM-768 keypairs and salt.
  */
 export function createHostHandshake(): HostHandshakeState {
-  const x25519 = generateKeyPairSync('x25519')
+  const secretX25519 = x25519.utils.randomSecretKey()
+  const pubX25519 = x25519.getPublicKey(secretX25519)
   const mlkem = ml_kem768.keygen()
   const salt = randomBytes(16)
-  const pubDer = x25519.publicKey.export({ format: 'der', type: 'spki' })
 
   return {
     hello: {
       salt: salt.toString('base64'),
-      hostX25519Pub: Buffer.from(pubDer).toString('base64'),
+      hostX25519Pub: Buffer.from(pubX25519).toString('base64'),
       hostMlKemPub: Buffer.from(mlkem.publicKey).toString('base64'),
     },
-    privateX25519: x25519.privateKey,
+    secretX25519,
     secretMlKem: mlkem.secretKey,
     salt,
   }
@@ -162,37 +159,31 @@ export function completeGuestHandshake(
   pskToken: string
 ): GuestHandshakeOutput {
   const salt = Buffer.from(hostHello.salt, 'base64')
-  const hostX25519Pub = createPublicKey({
-    key: Buffer.from(hostHello.hostX25519Pub, 'base64'),
-    format: 'der',
-    type: 'spki',
-  })
+  const hostX25519Pub = new Uint8Array(Buffer.from(hostHello.hostX25519Pub, 'base64'))
   const hostMlKemPub = new Uint8Array(Buffer.from(hostHello.hostMlKemPub, 'base64'))
 
-  const guestX25519 = generateKeyPairSync('x25519')
-  const x25519Shared = diffieHellman({
-    privateKey: guestX25519.privateKey,
-    publicKey: hostX25519Pub,
-  })
-  const { cipherText, sharedSecret: mlkemShared } = ml_kem768.encapsulate(hostMlKemPub)
+  const guestSecret = x25519.utils.randomSecretKey()
+  const guestPub = x25519.getPublicKey(guestSecret)
+  const x25519Shared = x25519.getSharedSecret(guestSecret, hostX25519Pub)
+  guestSecret.fill(0)
 
+  const { cipherText, sharedSecret: mlkemShared } = ml_kem768.encapsulate(hostMlKemPub)
   const { hostToGuest, guestToHost } = deriveDirectionalKeys(
     pskToken,
     x25519Shared,
     mlkemShared,
     salt
   )
-  const guestPubDer = guestX25519.publicKey.export({ format: 'der', type: 'spki' })
 
   return {
-    guestX25519Pub: Buffer.from(guestPubDer).toString('base64'),
+    guestX25519Pub: Buffer.from(guestPub).toString('base64'),
     mlkemCipherText: Buffer.from(cipherText).toString('base64'),
     channel: new PqChannel(guestToHost, hostToGuest, 2, 1),
   }
 }
 
 /**
- * Step 3 (Host): decapsulates ML-KEM-768 + performs X25519 ECDH, zeroes ephemeral secret key,
+ * Step 3 (Host): decapsulates ML-KEM-768 + performs X25519 ECDH, zeroes ephemeral secret keys,
  * and returns the matching directional AES-256-GCM channel.
  */
 export function completeHostHandshake(
@@ -202,15 +193,8 @@ export function completeHostHandshake(
   pskToken: string
 ): PqChannel {
   try {
-    const guestX25519Pub = createPublicKey({
-      key: Buffer.from(guestX25519PubBase64, 'base64'),
-      format: 'der',
-      type: 'spki',
-    })
-    const x25519Shared = diffieHellman({
-      privateKey: hostState.privateX25519,
-      publicKey: guestX25519Pub,
-    })
+    const guestX25519Pub = new Uint8Array(Buffer.from(guestX25519PubBase64, 'base64'))
+    const x25519Shared = x25519.getSharedSecret(hostState.secretX25519, guestX25519Pub)
     const cipherText = new Uint8Array(Buffer.from(mlkemCipherTextBase64, 'base64'))
     const mlkemShared = ml_kem768.decapsulate(cipherText, hostState.secretMlKem)
 
@@ -222,6 +206,7 @@ export function completeHostHandshake(
     )
     return new PqChannel(hostToGuest, guestToHost, 1, 2)
   } finally {
+    hostState.secretX25519.fill(0)
     hostState.secretMlKem.fill(0)
   }
 }

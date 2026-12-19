@@ -95,16 +95,16 @@ A lightweight, Git-tracked JSON file in `.writex/` stores the project's known co
 {
   "collaborators": [
     { "id": "KT", "name": "Kartik Trivedi", "email": "hello@kartiktrivedi.in", "role": "editor", "color": 0 },
-    { "id": "DB", "name": "Debra Brucker", "email": "debra@unh.edu", "role": "editor", "color": 1 }
+    { "id": "CA", "name": "Chandra Shekhar Azad", "email": "azad@example.org", "role": "editor", "color": 1 }
   ]
 }
 ```
 
-- **Consistent across async & sync:** Every collaborator keeps the same `id` (`DB`), color slot, and `\definechangesauthor` entry across all Git commits and live sessions.
+- **Consistent across async & sync:** Every collaborator keeps the same `id` (`CA`), color slot, and `\definechangesauthor` entry across all Git commits and live sessions.
 - **No ID collisions or spoofing:** The Host is the sole authority assigning `assignedAuthorId` in the `admitted` message. Known collaborators match by `git config user.email` (or name); new guests get auto-disambiguated IDs (`KT2`) and can be added to `.writex/collaborators.json` in one click.
 
 ### 3.2 Two Join Paths
-- **Co-authors in VS Code / WriTeX (Join Key):** WriTeX reads their local `writex.review.authorName` → `git config user.name` (+ `user.email`) → OS username and matches against `.writex/collaborators.json` / `git log`. Host toast shows `Debra Brucker <debra@unh.edu> (Collaborator · ID: DB)`.
+- **Co-authors in VS Code / WriTeX (Join Key):** WriTeX reads their local `writex.review.authorName` → `git config user.name` (+ `user.email`) → OS username and matches against `.writex/collaborators.json` / `git log`. Host toast shows `Chandra Shekhar Azad <azad@example.org> (Collaborator · ID: CA)`.
 - **External Guests via Browser Link:** Opens a minimal 1-field **"Your name"** prompt. Host toast clearly marks them as `Browser Guest` and defaults to **Suggest / Comment Only**.
 
 ### 3.3 Tracking "Who Edited What"

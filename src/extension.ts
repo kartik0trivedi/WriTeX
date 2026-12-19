@@ -9,7 +9,9 @@ import { TexEditorProvider } from './host/texProvider'
 export function activate(context: vscode.ExtensionContext): void {
   const sidebar = new WritexSidebarProvider(context)
   const liveSessions = new LiveSessionManager(context)
-  setLiveSessionSafetyHook((uri) => liveSessions.isHostedDocument(uri))
+  setLiveSessionSafetyHook((uri) => liveSessions.getHostedFilesForSafetyScan(uri))
+  liveSessions.setStateListener((state) => sidebar.setLiveState(state))
+  sidebar.setLiveActionHandler((action, peerId, file) => void liveSessions.runLiveAction(action, peerId, file))
 
   context.subscriptions.push(
     sidebar,

@@ -69,6 +69,8 @@ export interface LiveSessionPeer {
   name: string
   role: 'editor' | 'suggest'
   color: number
+  /** Active relative file path this peer is currently viewing (in Folder mode). */
+  activeFile?: string
 }
 
 export type LiveSessionState =
@@ -79,6 +81,10 @@ export type LiveSessionState =
       joinCode: string
       lanMode: boolean
       peers: LiveSessionPeer[]
+      scope?: 'file' | 'folder'
+      folderName?: string
+      files?: string[]
+      activeFile?: string
     }
   | {
       mode: 'guest'
@@ -86,6 +92,10 @@ export type LiveSessionState =
       hostName: string
       role: 'editor' | 'suggest'
       peers: LiveSessionPeer[]
+      scope?: 'file' | 'folder'
+      folderName?: string
+      files?: string[]
+      activeFile?: string
     }
 
 export type HostToWebviewMessage =
@@ -147,6 +157,7 @@ export type HostToWebviewMessage =
       color: number
       cursor: number
       anchor: number
+      file?: string
     }
   | { type: 'removeRemoteCursor'; peerId: string }
 
@@ -167,6 +178,7 @@ export type WebviewToHostMessage =
   | { type: 'insertCitation' }
   | {
       type: 'liveAction'
-      action: 'start' | 'join' | 'stop' | 'copyJoinCode' | 'kick'
+      action: 'start' | 'join' | 'stop' | 'copyJoinCode' | 'kick' | 'switchFile'
       peerId?: string
+      file?: string
     }

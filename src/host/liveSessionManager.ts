@@ -7,6 +7,7 @@ import {
   parseCollaboratorsJson,
   serializeCollaboratorsJson,
 } from '../shared/collaborators'
+import { scanLiveFolder, toPosixRelPath } from '../shared/liveFolder'
 import type {
   HostToWebviewMessage,
   LiveSessionState,
@@ -23,21 +24,133 @@ export class LiveSessionManager implements vscode.Disposable {
   private hostServer: LiveSessionServer | null = null
   private hostTunnel: ActiveTunnel | null = null
   private hostDocUri: vscode.Uri | null = null
+  private hostFolderDir: string | null = null
+  private hostFolderName: string | null = null
   private hostPanel: vscode.WebviewPanel | null = null
   private hostDocListener: vscode.Disposable | null = null
   private applyingRemoteToHost = false
-  private hostWriteTimer: ReturnType<typeof setTimeout> | null = null
-  private hostPendingText: string | null = null
+  private readonly hostWriteTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly hostPendingTexts = new Map<string, string>()
   private hostLanMode = false
 
   private guestClient: LiveSessionClient | null = null
   private guestPanel: vscode.WebviewPanel | null = null
   private guestDocText = ''
+  private guestActiveFile = ''
   private guestVersion = 1
 
   private readonly panelsByUri = new Map<string, { panel: vscode.WebviewPanel; document: vscode.TextDocument }>()
 
   constructor(private readonly context: vscode.ExtensionContext) {}
+
+  private onStateChanged: ((state: LiveSessionState) => void) | null = null
+
+  setStateListener(fn: (state: LiveSessionState) => void): void {
+    this.onStateChanged = fn
+  }
+
+  async runLiveAction(
+    action: 'start' | 'join' | 'stop' | 'copyJoinCode' | 'kick' | 'switchFile',
+    peerId?: string,
+    file?: string
+  ): Promise<void> {
+    if (action === 'start') {
+      await this.startHosting()
+    } else if (action === 'join') {
+      await this.joinSession()
+    } else if (action === 'stop') {
+      await this.stopSession()
+    } else if (action === 'copyJoinCode') {
+      if (this.hostServer) {
+        await vscode.env.clipboard.writeText(this.currentJoinCode())
+        void vscode.window.showInformationMessage('WriTeX Live join code copied to clipboard.')
+      }
+    } else if (action === 'kick' && peerId) {
+      this.hostServer?.kickPeer(peerId)
+    } else if (action === 'switchFile' && file) {
+      await this.switchLiveFile(file)
+    }
+  }
+
+  private async switchLiveFile(relPath: string): Promise<void> {
+    if (this.hostServer && this.hostFolderDir) {
+      if (!this.hostServer.getSharedFiles().includes(relPath)) return
+      const targetUri = vscode.Uri.file(path.join(this.hostFolderDir, relPath))
+      if (relPath.toLowerCase().endsWith('.tex')) {
+        await vscode.commands.executeCommand('vscode.openWith', targetUri, 'writex.visualEditor')
+      } else {
+        await vscode.window.showTextDocument(targetUri)
+      }
+      void this.pushHostState()
+      return
+    }
+
+    if (this.guestClient && this.guestPanel) {
+      const info = this.guestClient.getAdmittedInfo()
+      if (!info || !info.files.includes(relPath)) return
+      this.guestActiveFile = relPath
+      this.guestDocText = this.guestClient.getFileText(relPath)
+      this.guestVersion += 1
+      this.guestPanel.title = `WriTeX Live: ${relPath}`
+      const settings = readWritexSettings()
+      settings.reviewAuthor = { id: info.assignedAuthorId, name: info.assignedName }
+      void this.guestPanel.webview.postMessage({
+        type: 'init',
+        text: this.guestDocText,
+        version: this.guestVersion,
+        settings,
+      } satisfies HostToWebviewMessage)
+      this.guestClient.sendAwareness(0, 0, relPath)
+      const state = this.buildGuestState(info, info.peers)
+      this.onStateChanged?.(state)
+      void this.guestPanel.webview.postMessage({
+        type: 'liveState',
+        state,
+      } satisfies HostToWebviewMessage)
+      if (info.role === 'suggest') {
+        void this.guestPanel.webview.postMessage({
+          type: 'setSuggesting',
+          on: true,
+        } satisfies HostToWebviewMessage)
+      }
+    }
+  }
+
+  private relPathForHostUri(uri: vscode.Uri): string | null {
+    if (!this.hostServer) return null
+    if (this.hostFolderDir) {
+      const rel = toPosixRelPath(path.relative(this.hostFolderDir, uri.fsPath))
+      return this.hostServer.getSharedFiles().includes(rel) ? rel : null
+    }
+    if (this.hostDocUri?.toString() === uri.toString()) {
+      return this.hostServer.entryFile
+    }
+    return null
+  }
+
+  private buildGuestState(
+    info: NonNullable<ReturnType<LiveSessionClient['getAdmittedInfo']>>,
+    peers: ReturnType<LiveSessionServer['getConnectedPeers']>
+  ): LiveSessionState {
+    return {
+      mode: 'guest',
+      fileName: this.guestActiveFile || info.fileName,
+      hostName: info.hostName,
+      role: info.role,
+      scope: info.scope,
+      folderName: info.folderName,
+      files: info.files,
+      activeFile: this.guestActiveFile || info.entryFile,
+      peers: peers.map((p) => ({
+        peerId: p.peerId,
+        authorId: p.authorId,
+        name: p.name,
+        role: p.role,
+        color: p.color,
+        activeFile: p.activeFile,
+      })),
+    }
+  }
 
   registerPanel(panel: vscode.WebviewPanel, document: vscode.TextDocument): vscode.Disposable {
     const key = document.uri.toString()
@@ -57,7 +170,16 @@ export class LiveSessionManager implements vscode.Disposable {
   }
 
   isHostedDocument(uri: vscode.Uri): boolean {
-    return this.hostServer !== null && this.hostDocUri?.toString() === uri.toString()
+    return this.relPathForHostUri(uri) !== null
+  }
+
+  /** Returns all shared LaTeX source files for pre-compile safety scanning when hosting. */
+  getHostedFilesForSafetyScan(uri: vscode.Uri): Array<{ name: string; content: string }> | null {
+    if (!this.hostServer || this.relPathForHostUri(uri) === null) return null
+    return this.hostServer
+      .getSharedFiles()
+      .filter((f) => /\.(?:tex|sty|cls)$/i.test(f))
+      .map((f) => ({ name: f, content: this.hostServer!.getFileText(f) }))
   }
 
   private currentJoinCode(): string {
@@ -69,19 +191,33 @@ export class LiveSessionManager implements vscode.Disposable {
   }
 
   getActiveLiveState(documentUri?: vscode.Uri): LiveSessionState {
-    if (this.hostServer && this.hostDocUri && (!documentUri || this.hostDocUri.toString() === documentUri.toString())) {
-      return {
-        mode: 'hosting',
-        fileName: path.basename(this.hostDocUri.fsPath),
-        joinCode: this.currentJoinCode(),
-        lanMode: this.hostLanMode,
-        peers: this.hostServer.getConnectedPeers().map((p) => ({
-          peerId: p.peerId,
-          authorId: p.authorId,
-          name: p.name,
-          role: p.role,
-          color: p.color,
-        })),
+    if (this.hostServer && this.hostDocUri) {
+      const rel = documentUri ? this.relPathForHostUri(documentUri) : this.hostServer.entryFile
+      if (!documentUri || rel !== null) {
+        return {
+          mode: 'hosting',
+          fileName: path.basename(this.hostDocUri.fsPath),
+          joinCode: this.currentJoinCode(),
+          lanMode: this.hostLanMode,
+          scope: this.hostServer.scope,
+          folderName: this.hostFolderName ?? undefined,
+          files: this.hostServer.getSharedFiles(),
+          activeFile: rel ?? this.hostServer.entryFile,
+          peers: this.hostServer.getConnectedPeers().map((p) => ({
+            peerId: p.peerId,
+            authorId: p.authorId,
+            name: p.name,
+            role: p.role,
+            color: p.color,
+            activeFile: p.activeFile,
+          })),
+        }
+      }
+    }
+    if (this.guestClient) {
+      const info = this.guestClient.getAdmittedInfo()
+      if (info) {
+        return this.buildGuestState(info, info.peers)
       }
     }
     return { mode: 'idle' }
@@ -93,16 +229,19 @@ export class LiveSessionManager implements vscode.Disposable {
     message: WebviewToHostMessage
   ): void {
     if (message.type === 'ready') {
-      if (this.hostDocUri?.toString() === document.uri.toString()) {
-        this.hostPanel = panel
+      if (this.relPathForHostUri(document.uri) !== null) {
+        if (this.hostDocUri?.toString() === document.uri.toString()) {
+          this.hostPanel = panel
+        }
         void this.pushHostState()
       }
       return
     }
 
     if (message.type === 'selection') {
-      if (this.hostServer && this.hostDocUri?.toString() === document.uri.toString()) {
-        this.hostServer.broadcastHostAwareness(message.head, message.anchor)
+      const rel = this.relPathForHostUri(document.uri)
+      if (this.hostServer && rel !== null) {
+        this.hostServer.broadcastHostAwareness(message.head, message.anchor, rel)
       }
       return
     }
@@ -130,6 +269,8 @@ export class LiveSessionManager implements vscode.Disposable {
       }
     } else if (message.action === 'kick' && message.peerId) {
       this.hostServer?.kickPeer(message.peerId)
+    } else if (message.action === 'switchFile' && message.file) {
+      await this.switchLiveFile(message.file)
     }
   }
 
@@ -185,6 +326,28 @@ export class LiveSessionManager implements vscode.Disposable {
       return
     }
 
+    const { document, panel } = target
+    const folderDir = path.dirname(document.uri.fsPath)
+    const folderName = path.basename(folderDir)
+    const entryFile = path.basename(document.uri.fsPath)
+
+    const scopePick = await vscode.window.showQuickPick(
+      [
+        {
+          label: `$(file) This file (${entryFile})`,
+          description: 'Share only this single .tex file',
+          scope: 'file' as const,
+        },
+        {
+          label: `$(folder) Folder (${folderName}/)`,
+          description: 'Share all .tex, .bib, .sty/.cls, and figure files in this folder',
+          scope: 'folder' as const,
+        },
+      ],
+      { title: 'Start WriTeX Live Session (1/2)', placeHolder: 'Choose what to share' }
+    )
+    if (!scopePick) return
+
     const modePick = await vscode.window.showQuickPick(
       [
         {
@@ -206,25 +369,40 @@ export class LiveSessionManager implements vscode.Disposable {
           useTunnel: true,
         },
       ],
-      { title: 'Start WriTeX Live Session', placeHolder: 'Choose network scope for this session' }
+      { title: 'Start WriTeX Live Session (2/2)', placeHolder: 'Choose network scope for this session' }
     )
     if (!modePick) return
 
-    const { document, panel } = target
     const author = reviewAuthor(document.uri)
     const email = gitUserEmail(document.uri)
     const initialText = normalizeToLf(document.getText())
     const preambleAuthors = parseChangesAuthors(initialText)
     const { filePath: collabPath, list: collaborators } = await this.readCollaborators(document.uri)
 
+    const distDir = path.join(this.context.extensionUri.fsPath, 'dist')
+    const parsedTex = path.parse(document.uri.fsPath)
+    const pdfPath = path.join(parsedTex.dir, `${parsedTex.name}.pdf`)
+
+    let additionalFiles: Array<{ path: string; content: string }> | undefined
+    if (scopePick.scope === 'folder') {
+      const scan = await scanLiveFolder(folderDir, entryFile)
+      additionalFiles = scan.editableFiles.filter((f) => f.path !== entryFile)
+    }
+
     this.hostLanMode = modePick.bind === '0.0.0.0'
     const server = new LiveSessionServer({
       initialText,
-      fileName: path.basename(document.uri.fsPath),
+      fileName: entryFile,
       hostAuthor: { ...author, email },
       collaborators,
       preambleAuthors,
       bindAddress: modePick.bind,
+      staticDistDir: distDir,
+      pdfPath,
+      folderRootDir: scopePick.scope === 'folder' ? folderDir : undefined,
+      folderName: scopePick.scope === 'folder' ? folderName : undefined,
+      entryRelPath: entryFile,
+      additionalFiles,
       onApprovalRequest: async (req) => {
         const identityDesc = req.email ? `${req.name} <${req.email}>` : req.name
         const tag = req.isKnown ? 'Known collaborator' : 'Guest'
@@ -250,20 +428,48 @@ export class LiveSessionManager implements vscode.Disposable {
         }
         return 'deny'
       },
-      onRemoteDocChange: (newText) => {
-        this.scheduleHostDocWrite(document, newText)
+      onRemoteDocChange: (newText, _peer, filePath) => {
+        const targetRel = filePath ?? entryFile
+        this.scheduleHostDocWrite(targetRel, document, newText)
       },
       onPeerAwareness: (cursor) => {
-        void this.hostPanel?.webview.postMessage({
-          type: 'remoteCursor',
-          ...cursor,
-        } satisfies HostToWebviewMessage)
+        for (const entry of this.panelsByUri.values()) {
+          const panelRel = this.relPathForHostUri(entry.document.uri)
+          if (panelRel === null) continue
+          if (!cursor.file || cursor.file === panelRel) {
+            void entry.panel.webview.postMessage({
+              type: 'remoteCursor',
+              ...cursor,
+            } satisfies HostToWebviewMessage)
+          } else {
+            void entry.panel.webview.postMessage({
+              type: 'removeRemoteCursor',
+              peerId: cursor.peerId,
+            } satisfies HostToWebviewMessage)
+          }
+        }
+      },
+      onPeerDisconnected: (peerId) => {
+        for (const entry of this.panelsByUri.values()) {
+          if (this.relPathForHostUri(entry.document.uri) === null) continue
+          void entry.panel.webview.postMessage({
+            type: 'removeRemoteCursor',
+            peerId,
+          } satisfies HostToWebviewMessage)
+        }
       },
       onPeersChanged: () => {
         void this.pushHostState()
       },
       onIdleClose: () => {
         this.cleanupHostRefs()
+        this.onStateChanged?.({ mode: 'idle' })
+        for (const entry of this.panelsByUri.values()) {
+          void entry.panel.webview.postMessage({
+            type: 'liveState',
+            state: { mode: 'idle' },
+          } satisfies HostToWebviewMessage)
+        }
         void vscode.window.showInformationMessage('WriTeX Live Session closed due to inactivity.')
       },
     })
@@ -291,13 +497,16 @@ export class LiveSessionManager implements vscode.Disposable {
     this.hostServer = server
     this.hostTunnel = tunnel
     this.hostDocUri = document.uri
+    this.hostFolderDir = scopePick.scope === 'folder' ? folderDir : null
+    this.hostFolderName = scopePick.scope === 'folder' ? folderName : null
     this.hostPanel = panel
 
     this.hostDocListener = vscode.workspace.onDidChangeTextDocument((event) => {
       if (this.applyingRemoteToHost) return
-      if (event.document.uri.toString() !== document.uri.toString()) return
       if (event.contentChanges.length === 0) return
-      this.hostServer?.applyHostText(normalizeToLf(event.document.getText()))
+      const rel = this.relPathForHostUri(event.document.uri)
+      if (rel === null) return
+      this.hostServer?.applyHostFileText(rel, normalizeToLf(event.document.getText()))
     })
 
     const joinCode = this.currentJoinCode()
@@ -314,25 +523,70 @@ export class LiveSessionManager implements vscode.Disposable {
     )
   }
 
-  private scheduleHostDocWrite(document: vscode.TextDocument, newText: string): void {
-    this.hostPendingText = newText
-    if (this.hostWriteTimer) return
-    this.hostWriteTimer = setTimeout(() => {
-      this.hostWriteTimer = null
-      const textToWrite = this.hostPendingText
-      this.hostPendingText = null
-      if (textToWrite === null) return
+  private scheduleHostDocWrite(relPath: string, entryDocument: vscode.TextDocument, newText: string): void {
+    this.hostPendingTexts.set(relPath, newText)
+    if (this.hostWriteTimers.has(relPath)) return
+    const timer = setTimeout(() => {
+      this.hostWriteTimers.delete(relPath)
+      const textToWrite = this.hostPendingTexts.get(relPath)
+      this.hostPendingTexts.delete(relPath)
+      if (textToWrite === undefined) return
 
-      const currentLf = normalizeToLf(document.getText())
+      const targetUri =
+        this.hostFolderDir && relPath !== this.hostServer?.entryFile
+          ? vscode.Uri.file(path.join(this.hostFolderDir, relPath))
+          : entryDocument.uri
+
+      const openDoc = vscode.workspace.textDocuments.find(
+        (d) => d.uri.toString() === targetUri.toString()
+      )
+      if (!openDoc) {
+        // File isn't currently open in VS Code — write directly to disk inside the shared folder
+        if (this.hostFolderDir) {
+          void fs.writeFile(targetUri.fsPath, textToWrite, 'utf8')
+        }
+        return
+      }
+
+      const currentLf = normalizeToLf(openDoc.getText())
       if (currentLf === textToWrite) return
 
-      const eol = document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n'
-      const fullRange = new vscode.Range(
-        document.positionAt(0),
-        document.positionAt(document.getText().length)
+      // Minimal prefix/suffix diff so Host edits don't reset cursors or flicker
+      let prefix = 0
+      const minLen = Math.min(currentLf.length, textToWrite.length)
+      while (prefix < minLen && currentLf.charCodeAt(prefix) === textToWrite.charCodeAt(prefix)) {
+        prefix++
+      }
+      let oldEnd = currentLf.length
+      let newEnd = textToWrite.length
+      while (
+        oldEnd > prefix &&
+        newEnd > prefix &&
+        currentLf.charCodeAt(oldEnd - 1) === textToWrite.charCodeAt(newEnd - 1)
+      ) {
+        oldEnd--
+        newEnd--
+      }
+
+      const eol = openDoc.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n'
+      const rawDoc = openDoc.getText()
+      const toHostPos = (lfOff: number) => {
+        if (eol === '\n') return lfOff
+        let rawIdx = 0
+        let lfIdx = 0
+        while (lfIdx < lfOff && rawIdx < rawDoc.length) {
+          if (rawDoc[rawIdx] === '\r' && rawDoc[rawIdx + 1] === '\n') rawIdx += 2
+          else rawIdx += 1
+          lfIdx += 1
+        }
+        return rawIdx
+      }
+      const range = new vscode.Range(
+        openDoc.positionAt(toHostPos(prefix)),
+        openDoc.positionAt(toHostPos(oldEnd))
       )
       const edit = new vscode.WorkspaceEdit()
-      edit.replace(document.uri, fullRange, denormalizeLineEndings(textToWrite, eol))
+      edit.replace(openDoc.uri, range, denormalizeLineEndings(textToWrite.slice(prefix, newEnd), eol))
 
       this.applyingRemoteToHost = true
       void vscode.workspace.applyEdit(edit).then(
@@ -344,15 +598,21 @@ export class LiveSessionManager implements vscode.Disposable {
         }
       )
     }, 60)
+    this.hostWriteTimers.set(relPath, timer)
   }
 
   private async pushHostState(): Promise<void> {
-    if (!this.hostPanel) return
-    const msg: HostToWebviewMessage = {
-      type: 'liveState',
-      state: this.getActiveLiveState(this.hostDocUri ?? undefined),
+    const state = this.getActiveLiveState(this.hostDocUri ?? undefined)
+    this.onStateChanged?.(state)
+    for (const entry of this.panelsByUri.values()) {
+      const rel = this.relPathForHostUri(entry.document.uri)
+      if (rel === null) continue
+      const panelState = this.getActiveLiveState(entry.document.uri)
+      await entry.panel.webview.postMessage({
+        type: 'liveState',
+        state: panelState,
+      } satisfies HostToWebviewMessage)
     }
-    await this.hostPanel.webview.postMessage(msg)
   }
 
   async joinSession(): Promise<void> {
@@ -381,7 +641,9 @@ export class LiveSessionManager implements vscode.Disposable {
       name: author.name,
       email,
       preferredId: author.id,
-      onRemoteDocChange: (text) => {
+      onRemoteDocChange: (text, filePath) => {
+        const active = this.guestActiveFile || client.getAdmittedInfo()?.entryFile || ''
+        if (filePath && filePath !== active) return
         this.guestDocText = text
         this.guestVersion += 1
         void this.guestPanel?.webview.postMessage({
@@ -391,34 +653,40 @@ export class LiveSessionManager implements vscode.Disposable {
         } satisfies HostToWebviewMessage)
       },
       onAwareness: (cursor) => {
+        const active = this.guestActiveFile || client.getAdmittedInfo()?.entryFile || ''
+        if (cursor.file && active && cursor.file !== active) {
+          void this.guestPanel?.webview.postMessage({
+            type: 'removeRemoteCursor',
+            peerId: cursor.peerId,
+          } satisfies HostToWebviewMessage)
+          return
+        }
         void this.guestPanel?.webview.postMessage({
           type: 'remoteCursor',
           ...cursor,
         } satisfies HostToWebviewMessage)
       },
+      onPeerLeft: (peerId) => {
+        void this.guestPanel?.webview.postMessage({
+          type: 'removeRemoteCursor',
+          peerId,
+        } satisfies HostToWebviewMessage)
+      },
       onPeersChanged: (peers) => {
         const info = client.getAdmittedInfo()
         if (!info || !this.guestPanel) return
+        info.peers = peers
+        const state = this.buildGuestState(info, peers)
+        this.onStateChanged?.(state)
         void this.guestPanel.webview.postMessage({
           type: 'liveState',
-          state: {
-            mode: 'guest',
-            fileName: info.fileName,
-            hostName: info.hostName,
-            role: info.role,
-            peers: peers.map((p) => ({
-              peerId: p.peerId,
-              authorId: p.authorId,
-              name: p.name,
-              role: p.role,
-              color: p.color,
-            })),
-          },
+          state,
         } satisfies HostToWebviewMessage)
       },
       onDisconnected: (reason) => {
         void vscode.window.showInformationMessage(`WriTeX Live: ${reason}`)
         this.guestClient = null
+        this.onStateChanged?.({ mode: 'idle' })
         void this.guestPanel?.webview.postMessage({
           type: 'liveState',
           state: { mode: 'idle' },
@@ -440,6 +708,7 @@ export class LiveSessionManager implements vscode.Disposable {
       )
 
       this.guestClient = client
+      this.guestActiveFile = admitted.entryFile
       this.guestDocText = admitted.initialText
       this.guestVersion = 1
 
@@ -466,25 +735,16 @@ export class LiveSessionManager implements vscode.Disposable {
             version: this.guestVersion,
             settings,
           } satisfies HostToWebviewMessage)
+          const guestState = this.buildGuestState(admitted, admitted.peers)
+          this.onStateChanged?.(guestState)
           void panel.webview.postMessage({
             type: 'liveState',
-            state: {
-              mode: 'guest',
-              fileName: admitted.fileName,
-              hostName: admitted.hostName,
-              role: admitted.role,
-              peers: admitted.peers.map((p) => ({
-                peerId: p.peerId,
-                authorId: p.authorId,
-                name: p.name,
-                role: p.role,
-                color: p.color,
-              })),
-            },
+            state: guestState,
           } satisfies HostToWebviewMessage)
           if (admitted.role === 'suggest') {
             void panel.webview.postMessage({ type: 'setSuggesting', on: true } satisfies HostToWebviewMessage)
           }
+          this.guestClient?.sendAwareness(0, 0, this.guestActiveFile)
           return
         }
 
@@ -497,17 +757,28 @@ export class LiveSessionManager implements vscode.Disposable {
           }
           this.guestDocText = next
           this.guestVersion = msg.version
-          this.guestClient?.applyLocalText(next)
+          this.guestClient?.applyLocalText(next, this.guestActiveFile)
           return
         }
 
         if (msg.type === 'selection') {
-          this.guestClient?.sendAwareness(msg.head, msg.anchor)
+          this.guestClient?.sendAwareness(msg.head, msg.anchor, this.guestActiveFile)
+          return
+        }
+
+        if (msg.type === 'openInclude') {
+          const targetRel = msg.target.endsWith('.tex') ? msg.target : `${msg.target}.tex`
+          const normalized = targetRel.replace(/^\.\//, '')
+          if (admitted.files.includes(normalized)) {
+            void this.switchLiveFile(normalized)
+          }
           return
         }
 
         if (msg.type === 'liveAction' && msg.action === 'stop') {
           void this.stopSession()
+        } else if (msg.type === 'liveAction' && msg.action === 'switchFile' && msg.file) {
+          void this.switchLiveFile(msg.file)
         }
       })
 
@@ -516,6 +787,7 @@ export class LiveSessionManager implements vscode.Disposable {
           this.guestPanel = null
           this.guestClient?.disconnect()
           this.guestClient = null
+          this.onStateChanged?.({ mode: 'idle' })
         }
       })
     } catch (err) {
@@ -531,6 +803,7 @@ export class LiveSessionManager implements vscode.Disposable {
       const panel = this.hostPanel
       this.cleanupHostRefs()
       const { stats, coAuthoredBy } = await server.stop()
+      this.onStateChanged?.({ mode: 'idle' })
       if (panel) {
         void panel.webview.postMessage({
           type: 'liveState',
@@ -557,6 +830,7 @@ export class LiveSessionManager implements vscode.Disposable {
       this.guestClient = null
       this.guestPanel?.dispose()
       this.guestPanel = null
+      this.onStateChanged?.({ mode: 'idle' })
       void vscode.window.showInformationMessage('Left WriTeX Live Session.')
     }
   }
@@ -566,13 +840,15 @@ export class LiveSessionManager implements vscode.Disposable {
     this.hostTunnel = null
     this.hostServer = null
     this.hostDocUri = null
+    this.hostFolderDir = null
+    this.hostFolderName = null
     this.hostDocListener?.dispose()
     this.hostDocListener = null
-    if (this.hostWriteTimer) {
-      clearTimeout(this.hostWriteTimer)
-      this.hostWriteTimer = null
+    for (const timer of this.hostWriteTimers.values()) {
+      clearTimeout(timer)
     }
-    this.hostPendingText = null
+    this.hostWriteTimers.clear()
+    this.hostPendingTexts.clear()
   }
 
   dispose(): void {

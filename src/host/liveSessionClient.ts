@@ -1,6 +1,7 @@
 import * as Y from 'yjs'
 import { WebSocket } from 'ws'
 import type { PeerRole } from '../shared/collaborators'
+import { ytextKeyForLiveFile } from '../shared/liveFolder'
 import {
   type EncryptedFrame,
   type HostHelloPayload,
@@ -16,6 +17,7 @@ export interface RemoteCursorInfo {
   color: number
   cursor: number
   anchor: number
+  file?: string
 }
 
 export interface AdmittedSessionInfo {
@@ -28,6 +30,10 @@ export interface AdmittedSessionInfo {
   color: number
   initialText: string
   peers: ConnectedPeerInfo[]
+  scope: 'file' | 'folder'
+  folderName?: string
+  entryFile: string
+  files: string[]
 }
 
 export interface LiveSessionClientOptions {
@@ -36,8 +42,9 @@ export interface LiveSessionClientOptions {
   email?: string
   preferredId?: string
   onWaitingApproval?: () => void
-  onRemoteDocChange: (text: string) => void
+  onRemoteDocChange: (text: string, filePath?: string) => void
   onAwareness?: (cursor: RemoteCursorInfo) => void
+  onPeerLeft?: (peerId: string) => void
   onPeersChanged?: (peers: ConnectedPeerInfo[]) => void
   onDisconnected?: (reason: string) => void
 }
@@ -60,6 +67,11 @@ export class LiveSessionClient {
 
   getAdmittedInfo(): AdmittedSessionInfo | null {
     return this.admittedInfo
+  }
+
+  getFileText(relPath: string): string {
+    const entry = this.admittedInfo?.entryFile ?? this.admittedInfo?.fileName ?? ''
+    return this.ydoc.getText(ytextKeyForLiveFile(relPath, entry)).toString()
   }
 
   async connect(): Promise<AdmittedSessionInfo> {
@@ -144,9 +156,15 @@ export class LiveSessionClient {
         if (msg.type === 'admitted' && typeof msg.state === 'string') {
           const bytes = Buffer.from(msg.state, 'base64')
           Y.applyUpdate(this.ydoc, bytes, 'remote-init')
+          const fileName = String(msg.fileName ?? 'session.tex')
+          const entryFile = typeof msg.entryFile === 'string' ? msg.entryFile : fileName
+          const files =
+            Array.isArray(msg.files) && msg.files.length > 0
+              ? msg.files.map(String)
+              : [entryFile]
           const info: AdmittedSessionInfo = {
             peerId: String(msg.peerId ?? ''),
-            fileName: String(msg.fileName ?? 'session.tex'),
+            fileName,
             hostName: String(msg.hostName ?? 'Host'),
             role: msg.role === 'suggest' ? 'suggest' : 'editor',
             assignedAuthorId: String(msg.assignedAuthorId ?? 'G'),
@@ -154,6 +172,10 @@ export class LiveSessionClient {
             color: typeof msg.color === 'number' ? msg.color : 1,
             initialText: this.ytext.toString(),
             peers: Array.isArray(msg.peers) ? (msg.peers as ConnectedPeerInfo[]) : [],
+            scope: msg.scope === 'folder' ? 'folder' : 'file',
+            folderName: typeof msg.folderName === 'string' ? msg.folderName : undefined,
+            entryFile,
+            files,
           }
           this.admittedInfo = info
           if (!settled) {
@@ -165,8 +187,18 @@ export class LiveSessionClient {
 
         if (msg.type === 'yjs_update' && typeof msg.update === 'string') {
           const bytes = Buffer.from(msg.update, 'base64')
+          const files = this.admittedInfo?.files ?? ['']
+          const prevTexts = new Map<string, string>()
+          for (const relPath of files) {
+            prevTexts.set(relPath, this.getFileText(relPath))
+          }
           Y.applyUpdate(this.ydoc, bytes, 'remote-update')
-          this.opts.onRemoteDocChange(this.ytext.toString())
+          for (const relPath of files) {
+            const nextText = this.getFileText(relPath)
+            if (nextText !== prevTexts.get(relPath)) {
+              this.opts.onRemoteDocChange(nextText, relPath || undefined)
+            }
+          }
           return
         }
 
@@ -178,7 +210,13 @@ export class LiveSessionClient {
             color: typeof msg.color === 'number' ? msg.color : 1,
             cursor: msg.cursor,
             anchor: typeof msg.anchor === 'number' ? msg.anchor : msg.cursor,
+            file: typeof msg.file === 'string' ? msg.file : undefined,
           })
+          return
+        }
+
+        if (msg.type === 'peer_left' && typeof msg.peerId === 'string') {
+          this.opts.onPeerLeft?.(msg.peerId)
           return
         }
 
@@ -207,9 +245,13 @@ export class LiveSessionClient {
   }
 
   /** Applies a local guest edit into the Y.Doc and sends the minimal Yjs delta to the Host. */
-  applyLocalText(nextText: string): void {
+  applyLocalText(nextText: string, relPath?: string): void {
     if (this.closed || !this.ws || this.ws.readyState !== WebSocket.OPEN) return
-    const current = this.ytext.toString()
+    const entry = this.admittedInfo?.entryFile ?? this.admittedInfo?.fileName ?? ''
+    const targetYText = relPath
+      ? this.ydoc.getText(ytextKeyForLiveFile(relPath, entry))
+      : this.ytext
+    const current = targetYText.toString()
     if (current === nextText) return
 
     let prefix = 0
@@ -243,17 +285,26 @@ export class LiveSessionClient {
     this.ydoc.on('update', onUpdate)
     try {
       this.ydoc.transact(() => {
-        if (oldEnd > prefix) this.ytext.delete(prefix, oldEnd - prefix)
-        if (newEnd > prefix) this.ytext.insert(prefix, nextText.slice(prefix, newEnd))
+        if (oldEnd > prefix) targetYText.delete(prefix, oldEnd - prefix)
+        if (newEnd > prefix) targetYText.insert(prefix, nextText.slice(prefix, newEnd))
       }, 'guest-edit')
     } finally {
       this.ydoc.off('update', onUpdate)
     }
   }
 
-  sendAwareness(cursor: number, anchor: number): void {
+  sendAwareness(cursor: number, anchor: number, file?: string): void {
     if (this.closed || !this.ws || this.ws.readyState !== WebSocket.OPEN || !this.channel) return
-    this.ws.send(JSON.stringify(this.channel.encryptJson({ type: 'awareness', cursor, anchor })))
+    this.ws.send(
+      JSON.stringify(
+        this.channel.encryptJson({
+          type: 'awareness',
+          cursor,
+          anchor,
+          ...(file ? { file } : {}),
+        })
+      )
+    )
   }
 
   disconnect(): void {

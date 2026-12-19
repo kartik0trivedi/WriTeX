@@ -7,10 +7,14 @@ import { scanLatexSafety } from '../shared/latexSafety'
 import { LATEX_TEMPLATES, hasDocumentClass, wrapExistingContent } from '../shared/templates'
 import { resolveProjectRoot } from './projectIndex'
 
-let isLiveHostedDoc: ((uri: vscode.Uri) => boolean) | null = null
+let getLiveHostedScanFiles:
+  | ((uri: vscode.Uri) => Array<{ name: string; content: string }> | null)
+  | null = null
 
-export function setLiveSessionSafetyHook(fn: (uri: vscode.Uri) => boolean): void {
-  isLiveHostedDoc = fn
+export function setLiveSessionSafetyHook(
+  fn: (uri: vscode.Uri) => Array<{ name: string; content: string }> | null
+): void {
+  getLiveHostedScanFiles = fn
 }
 
 const LATEX_WORKSHOP_ID = 'james-yu.latex-workshop'
@@ -290,15 +294,20 @@ export async function buildPdf(uri?: vscode.Uri): Promise<void> {
   const texDoc = await vscode.workspace.openTextDocument(texUri)
   const rawText = texDoc.getText()
 
-  // Pre-compile security guard when a live session is active on this document
-  if (isLiveHostedDoc && (isLiveHostedDoc(activeUri) || isLiveHostedDoc(texUri))) {
-    const issues = scanLatexSafety(rawText).filter((i) => i.severity === 'block')
-    if (issues.length > 0) {
-      const first = issues[0]
-      void vscode.window.showErrorMessage(
-        `WriTeX blocked PDF build during Live Session (line ${first.line}): ${first.reason}`
-      )
-      return
+  // Pre-compile security guard when a live session is active on this document or Folder
+  const hostedFiles =
+    getLiveHostedScanFiles?.(activeUri) ?? getLiveHostedScanFiles?.(texUri) ?? null
+  if (hostedFiles) {
+    const toScan = [{ name: path.basename(texUri.fsPath), content: rawText }, ...hostedFiles]
+    for (const file of toScan) {
+      const issues = scanLatexSafety(file.content).filter((i) => i.severity === 'block')
+      if (issues.length > 0) {
+        const first = issues[0]
+        void vscode.window.showErrorMessage(
+          `WriTeX blocked PDF build during Live Session (${file.name} line ${first.line}): ${first.reason}`
+        )
+        return
+      }
     }
   }
   if (!hasDocumentClass(rawText)) {

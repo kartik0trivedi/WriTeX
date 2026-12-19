@@ -414,15 +414,30 @@ window.addEventListener('message', (event: MessageEvent<HostToWebviewMessage>) =
       if (!editorView) return
       if (message.version < localVersion) return
       localVersion = message.version
-      if (editorView.state.doc.toString() === message.text) return
+      const currentText = editorView.state.doc.toString()
+      if (currentText === message.text) return
+
+      // Minimal prefix/suffix diff so local selection and remote cursors stay steady (no flicker)
+      let prefix = 0
+      const minLen = Math.min(currentText.length, message.text.length)
+      while (prefix < minLen && currentText.charCodeAt(prefix) === message.text.charCodeAt(prefix)) {
+        prefix++
+      }
+      let oldEnd = currentText.length
+      let newEnd = message.text.length
+      while (
+        oldEnd > prefix &&
+        newEnd > prefix &&
+        currentText.charCodeAt(oldEnd - 1) === message.text.charCodeAt(newEnd - 1)
+      ) {
+        oldEnd--
+        newEnd--
+      }
 
       applyingExternal = true
       try {
-        const prevAnchor = editorView.state.selection.main.anchor
-        const clamped = Math.min(prevAnchor, message.text.length)
         editorView.dispatch({
-          changes: { from: 0, to: editorView.state.doc.length, insert: message.text },
-          selection: { anchor: clamped },
+          changes: { from: prefix, to: oldEnd, insert: message.text.slice(prefix, newEnd) },
         })
       } finally {
         applyingExternal = false

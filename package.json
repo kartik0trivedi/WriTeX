@@ -263,6 +263,7 @@
     "@lezer/common": "^1.2.3",
     "@lezer/highlight": "^1.2.1",
     "@lezer/lr": "^1.4.2",
+    "@noble/curves": "^2.5.1",
     "@noble/post-quantum": "^0.8.0",
     "katex": "^0.16.21",
     "ws": "^8.23.4",

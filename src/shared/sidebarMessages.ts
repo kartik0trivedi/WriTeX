@@ -1,5 +1,5 @@
 import type { MarkerState } from './layout'
-import type { LayoutReport, TextChange } from './messages'
+import type { LayoutReport, LiveSessionState, TextChange } from './messages'
 import type { CommandVisualRole } from './styleRules'
 
 export interface SidebarGrammarSource {
@@ -59,6 +59,7 @@ export type HostToSidebarMessage =
   | { type: 'grammar'; grammar: SidebarGrammarSource[] }
   | { type: 'project'; project: SidebarProject | null }
   | { type: 'zotero'; status: ZoteroStatus; busy?: boolean }
+  | { type: 'liveState'; state: LiveSessionState }
 
 export type SidebarToHostMessage =
   | { type: 'ready' }
@@ -76,3 +77,9 @@ export type SidebarToHostMessage =
   | { type: 'fetchCitations'; keys: string[] }
   | { type: 'checkZotero' }
   | { type: 'setSuggesting'; on: boolean }
+  | {
+      type: 'liveAction'
+      action: 'start' | 'join' | 'stop' | 'copyJoinCode' | 'kick' | 'switchFile'
+      peerId?: string
+      file?: string
+    }

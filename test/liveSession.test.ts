@@ -1,3 +1,6 @@
+import * as fs from 'node:fs/promises'
+import * as os from 'node:os'
+import * as path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
 import {
@@ -7,6 +10,11 @@ import {
   resolvePeerIdentity,
 } from '../src/shared/collaborators'
 import { hasBlockingSafetyIssues, scanLatexSafety } from '../src/shared/latexSafety'
+import {
+  isSafeLiveRelPath,
+  resolveSafeAssetPath,
+  scanLiveFolder,
+} from '../src/shared/liveFolder'
 import {
   completeGuestHandshake,
   completeHostHandshake,
@@ -48,41 +56,41 @@ describe('Collaborator registry & identity resolution', () => {
       JSON.stringify({
         collaborators: [
           { id: 'KT', name: 'Kartik Trivedi', email: 'hello@kartiktrivedi.in', role: 'editor', color: 0 },
-          { id: 'DB', name: 'Debra Brucker', email: 'debra@unh.edu', role: 'editor', color: 1 },
+          { id: 'CA', name: 'Chandra Shekhar Azad', email: 'azad@example.org', role: 'editor', color: 1 },
         ],
       })
     )
     expect(registry).toHaveLength(2)
 
     const known = resolvePeerIdentity(
-      { name: 'D. Brucker', email: 'debra@unh.edu' },
+      { name: 'C. S. Azad', email: 'azad@example.org' },
       registry,
       [],
       new Set(['KT'])
     )
-    expect(known).toMatchObject({ id: 'DB', isKnown: true, color: 1, defaultRole: 'editor' })
+    expect(known).toMatchObject({ id: 'CA', isKnown: true, color: 1, defaultRole: 'editor' })
 
     // Same initials KT -> auto-disambiguates to KT2
     const colliding = resolvePeerIdentity(
       { name: 'Kevin Taylor', isBrowserGuest: true },
       registry,
       [],
-      new Set(['KT', 'DB'])
+      new Set(['KT', 'CA'])
     )
     expect(colliding).toMatchObject({ id: 'KT2', isKnown: false, defaultRole: 'suggest' })
 
     expect(
       formatCoAuthoredBy([
-        { name: 'Debra Brucker', email: 'debra@unh.edu' },
+        { name: 'Chandra Shekhar Azad', email: 'azad@example.org' },
         { name: 'Jane Guest' },
       ])
-    ).toBe('Co-authored-by: Debra Brucker <debra@unh.edu>')
+    ).toBe('Co-authored-by: Chandra Shekhar Azad <azad@example.org>')
 
     expect(
       formatSessionSummary([
-        { id: 'DB', name: 'Debra Brucker', charsInserted: 42, charsDeleted: 5, sectionsTouched: ['Methods'] },
+        { id: 'CA', name: 'Chandra Shekhar Azad', charsInserted: 42, charsDeleted: 5, sectionsTouched: ['Methods'] },
       ])
-    ).toContain('Debra Brucker [DB]: +42/-5 chars (Methods)')
+    ).toContain('Chandra Shekhar Azad [CA]: +42/-5 chars (Methods)')
   })
 })
 
@@ -102,7 +110,7 @@ describe('LiveSessionServer & LiveSessionClient (WebSocket + Yjs)', () => {
       fileName: 'paper.tex',
       hostAuthor: { id: 'KT', name: 'Kartik Trivedi', email: 'hello@kartiktrivedi.in' },
       collaborators: [
-        { id: 'DB', name: 'Debra Brucker', email: 'debra@unh.edu', role: 'editor', color: 1 },
+        { id: 'CA', name: 'Chandra Shekhar Azad', email: 'azad@example.org', role: 'editor', color: 1 },
       ],
       onApprovalRequest: async (req) => (req.name === 'Intruder' ? 'deny' : req.defaultRole),
       onRemoteDocChange: (text) => {
@@ -116,6 +124,17 @@ describe('LiveSessionServer & LiveSessionClient (WebSocket + Yjs)', () => {
     expect(parsed).not.toBeNull()
 
     try {
+      // 0. Browser HTTP GET / serves Browser Guest HTML (200 OK, not 426 Upgrade Required)
+      //    and /session.pdf without pdfToken is rejected (403)
+      const htmlRes = await fetch(`http://127.0.0.1:${server.getPort()}/`)
+      expect(htmlRes.status).toBe(200)
+      const html = await htmlRes.text()
+      expect(html).toContain('Join WriTeX Live')
+      expect(html).toContain('/assets/browserGuest.js')
+
+      const pdfRes = await fetch(`http://127.0.0.1:${server.getPort()}/session.pdf`)
+      expect(pdfRes.status).toBe(403)
+
       // 1. Bad token is rejected with close code 4001
       const badCode = await new Promise<number>((resolve) => {
         const ws = new WebSocket(parsed!.wsUrl)
@@ -136,26 +155,26 @@ describe('LiveSessionServer & LiveSessionClient (WebSocket + Yjs)', () => {
       let guestReceived = ''
       const guest = new LiveSessionClient({
         joinCode,
-        name: 'Debra Brucker',
-        email: 'debra@unh.edu',
+        name: 'Chandra Shekhar Azad',
+        email: 'azad@example.org',
         onRemoteDocChange: (text) => {
           guestReceived = text
         },
       })
       const admitted = await guest.connect()
-      expect(admitted.assignedAuthorId).toBe('DB')
+      expect(admitted.assignedAuthorId).toBe('CA')
       expect(admitted.initialText).toBe(initialTex)
 
       // Guest adds a comment in Introduction
       const guestEdited = initialTex.replace(
         'Hello world.',
-        'Hello \\highlight[id=DB, comment={Nice opening!}]{world}.'
+        'Hello \\highlight[id=CA, comment={Nice opening!}]{world}.'
       )
       guest.applyLocalText(guestEdited)
 
       // Wait briefly for WS roundtrip
       await new Promise((r) => setTimeout(r, 80))
-      expect(latestHostText).toContain('\\highlight[id=DB, comment={Nice opening!}]{world}')
+      expect(latestHostText).toContain('\\highlight[id=CA, comment={Nice opening!}]{world}')
 
       // Host edits simultaneously and guest receives update
       const hostEdited = latestHostText.replace('\\section{Introduction}', '\\section{Overview}')
@@ -166,9 +185,9 @@ describe('LiveSessionServer & LiveSessionClient (WebSocket + Yjs)', () => {
       // Verify provenance & Co-authored-by
       const stats = server.getEditStats()
       expect(stats).toHaveLength(1)
-      expect(stats[0].id).toBe('DB')
+      expect(stats[0].id).toBe('CA')
       expect(stats[0].sectionsTouched).toContain('Introduction')
-      expect(server.getCoAuthoredBy()).toBe('Co-authored-by: Debra Brucker <debra@unh.edu>')
+      expect(server.getCoAuthoredBy()).toBe('Co-authored-by: Chandra Shekhar Azad <azad@example.org>')
 
       guest.disconnect()
     } finally {
@@ -219,8 +238,111 @@ describe('LiveSessionServer & LiveSessionClient (WebSocket + Yjs)', () => {
 
   it('enforces suggest-only role server-side', () => {
     const prev = 'The quick brown fox.'
-    expect(isAllowedSuggestEdit(prev, 'The quick \\added[id=DB]{red }brown fox.')).toBe(true)
-    expect(isAllowedSuggestEdit(prev, 'The quick \\highlight[id=DB, comment={Check}]{brown} fox.')).toBe(true)
+    expect(isAllowedSuggestEdit(prev, 'The quick \\added[id=CA]{red }brown fox.')).toBe(true)
+    expect(isAllowedSuggestEdit(prev, 'The quick \\highlight[id=CA, comment={Check}]{brown} fox.')).toBe(true)
     expect(isAllowedSuggestEdit(prev, 'The slow brown fox.')).toBe(false)
+  })
+
+  it('scans Folder safely (allowlist only, ignores dotfiles/scripts, blocks symlink escapes)', async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'writex-folder-'))
+    const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'writex-outside-'))
+    try {
+      await fs.mkdir(path.join(tmp, 'sections'), { recursive: true })
+      await fs.mkdir(path.join(tmp, 'figures'), { recursive: true })
+      await fs.mkdir(path.join(tmp, '.git'), { recursive: true })
+
+      await fs.writeFile(path.join(tmp, 'main.tex'), '\\input{sections/intro}\n')
+      await fs.writeFile(path.join(tmp, 'sections', 'intro.tex'), '\\section{Intro}\n')
+      await fs.writeFile(path.join(tmp, 'refs.bib'), '@article{k2026, title={Test}}\n')
+      await fs.writeFile(path.join(tmp, 'figures', 'chart.png'), Buffer.from([137, 80, 78, 71]))
+      await fs.writeFile(path.join(tmp, '.env'), 'SECRET=123\n')
+      await fs.writeFile(path.join(tmp, '.git', 'config'), '[core]\n')
+      await fs.writeFile(path.join(tmp, 'analysis.R'), 'x <- 1\n')
+      await fs.writeFile(path.join(outside, 'leak.tex'), 'secret\n')
+      await fs.symlink(path.join(outside, 'leak.tex'), path.join(tmp, 'escape.tex'))
+
+      const scan = await scanLiveFolder(tmp, 'main.tex')
+      expect(scan.editableFiles.map((f) => f.path)).toEqual([
+        'main.tex',
+        'refs.bib',
+        'sections/intro.tex',
+      ])
+      expect(scan.assetPaths).toEqual(['figures/chart.png'])
+      expect(isSafeLiveRelPath('../secret.png')).toBe(false)
+      expect(isSafeLiveRelPath('.env')).toBe(false)
+      expect(await resolveSafeAssetPath(tmp, 'figures/chart.png')).not.toBeNull()
+      expect(await resolveSafeAssetPath(tmp, '../leak.tex')).toBeNull()
+      expect(await resolveSafeAssetPath(tmp, 'analysis.R')).toBeNull()
+    } finally {
+      await fs.rm(tmp, { recursive: true, force: true })
+      await fs.rm(outside, { recursive: true, force: true })
+    }
+  })
+
+  it('syncs multi-file Folder edits and serves allowlisted read-only figures', async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'writex-live-folder-'))
+    const remoteChanges: Array<{ file?: string; text: string }> = []
+    try {
+      await fs.mkdir(path.join(tmp, 'sections'), { recursive: true })
+      await fs.mkdir(path.join(tmp, 'figures'), { recursive: true })
+      await fs.writeFile(path.join(tmp, 'main.tex'), '\\input{sections/intro}\n')
+      await fs.writeFile(path.join(tmp, 'sections', 'intro.tex'), '\\section{Intro}\nHello.\n')
+      await fs.writeFile(path.join(tmp, 'figures', 'fig1.png'), Buffer.from([137, 80, 78, 71]))
+
+      const scan = await scanLiveFolder(tmp, 'main.tex')
+      const server = new LiveSessionServer({
+        initialText: scan.editableFiles[0].content,
+        fileName: 'main.tex',
+        folderRootDir: tmp,
+        folderName: path.basename(tmp),
+        entryRelPath: 'main.tex',
+        additionalFiles: scan.editableFiles.slice(1),
+        hostAuthor: { id: 'KT', name: 'Kartik Trivedi' },
+        onApprovalRequest: async () => 'editor',
+        onRemoteDocChange: (text, _peer, file) => {
+          remoteChanges.push({ file, text })
+        },
+      })
+      await server.start()
+
+      try {
+        const guest = new LiveSessionClient({
+          joinCode: server.getJoinCode(),
+          name: 'Chandra Shekhar Azad',
+          onRemoteDocChange: () => {},
+        })
+        const admitted = await guest.connect()
+        expect(admitted.scope).toBe('folder')
+        expect(admitted.files).toEqual(['main.tex', 'sections/intro.tex'])
+        expect(guest.getFileText('sections/intro.tex')).toContain('Hello.')
+
+        // Guest edits secondary section file
+        guest.applyLocalText('\\section{Intro}\nHello from Folder mode!\n', 'sections/intro.tex')
+        await new Promise((r) => setTimeout(r, 80))
+
+        expect(server.getFileText('sections/intro.tex')).toContain('Hello from Folder mode!')
+        expect(remoteChanges.some((c) => c.file === 'sections/intro.tex')).toBe(true)
+
+        // Token-gated figure asset works; path traversal & non-assets are blocked
+        const okAsset = await fetch(
+          `http://127.0.0.1:${server.getPort()}/project-asset?path=figures/fig1.png&t=${encodeURIComponent(server.pdfToken)}`
+        )
+        expect(okAsset.status).toBe(200)
+        const badAsset = await fetch(
+          `http://127.0.0.1:${server.getPort()}/project-asset?path=../secret.png&t=${encodeURIComponent(server.pdfToken)}`
+        )
+        expect(badAsset.status).toBe(404)
+        const noTok = await fetch(
+          `http://127.0.0.1:${server.getPort()}/project-asset?path=figures/fig1.png`
+        )
+        expect(noTok.status).toBe(403)
+
+        guest.disconnect()
+      } finally {
+        await server.stop()
+      }
+    } finally {
+      await fs.rm(tmp, { recursive: true, force: true })
+    }
   })
 })

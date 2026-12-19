@@ -92,11 +92,11 @@ describe('Rich citation author-year formatting', () => {
       formatCitationAuthorYear({
         key: 'trivedi2026',
         entryType: 'article',
-        author: 'Trivedi, Kartik and Brucker, Debra L.',
+        author: 'Trivedi, Kartik and Azad, Chandra Shekhar',
         year: '2026',
         file: 'refs.bib',
       })
-    ).toBe('Trivedi & Brucker, 2026')
+    ).toBe('Trivedi & Azad, 2026')
 
     const entry3 = {
       key: 'vaswani2017',

@@ -28,6 +28,10 @@ body {
   height: 100%;
   display: flex;
   flex-direction: column;
+  overflow-y: auto;
+  overflow-x: hidden;
+  box-sizing: border-box;
+  padding-bottom: 16px;
 }
 
 button {
@@ -53,11 +57,11 @@ input:focus-visible {
 }
 
 .wx-pane-grow {
-  flex: 1 1 auto;
+  flex: 0 0 auto;
 }
 
 .wx-pane-edit {
-  max-height: 55%;
+  flex: 0 0 auto;
 }
 
 .wx-pane-header {
@@ -672,4 +676,25 @@ input:focus-visible {
 
 .wx-no:hover {
   color: var(--vscode-errorForeground, #c42b1c);
+}
+
+.wx-live-files {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--wx-border);
+}
+
+.wx-peer-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.wx-peer-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
 }

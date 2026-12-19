@@ -24,7 +24,7 @@ import {
   setVspaceStar,
   unitStep,
 } from '../shared/layout'
-import type { GrammarGap, LayoutReport, TextChange } from '../shared/messages'
+import type { GrammarGap, LayoutReport, LiveSessionState, TextChange } from '../shared/messages'
 import { type ReviewMark, acceptMark, rejectMark, resolveAll } from '../shared/review'
 import type {
   HostToSidebarMessage,
@@ -56,6 +56,7 @@ type Selection =
 
 interface UiState {
   projectOpen: boolean
+  collaborateOpen: boolean
   commandsOpen: boolean
   reviewOpen: boolean
   layoutOpen: boolean
@@ -66,12 +67,15 @@ interface UiState {
 const saved = (vscode.getState() as Partial<UiState> | undefined) ?? {}
 const ui: UiState = {
   projectOpen: saved.projectOpen ?? true,
+  collaborateOpen: saved.collaborateOpen ?? true,
   reviewOpen: saved.reviewOpen ?? true,
   collapsedFiles: saved.collapsedFiles ?? [],
   commandsOpen: saved.commandsOpen ?? true,
   layoutOpen: saved.layoutOpen ?? true,
   editOpen: saved.editOpen ?? true,
 }
+
+let liveState: LiveSessionState = { mode: 'idle' }
 
 let fileName: string | null = null
 let sourceEditorOpen = false
@@ -832,12 +836,193 @@ function renderEdit(): { title?: string; detail?: string; body: HTMLElement } {
 // ---------------------------------------------------------------------------
 // Render loop
 
+const PEER_COLORS = ['#2f6fdb', '#c25a12', '#8a44c4', '#1f8a5b', '#c2337a', '#0f7f8f']
+
+function renderLiveFilesList(
+  files: string[] | undefined,
+  activeFile: string | undefined,
+  peers: Array<{ name: string; color: number; activeFile?: string }>
+): HTMLElement | null {
+  if (!files || files.length <= 1) return null
+  const wrap = h('div', { class: 'wx-live-files' })
+  wrap.append(
+    h(
+      'div',
+      { class: 'wx-row wx-subhead' },
+      h('span', { class: 'wx-grow' }, 'Files'),
+      h('span', { class: 'wx-dim wx-num' }, `${files.length}`)
+    )
+  )
+  const list = h('div', { class: 'wx-list' })
+  for (const file of files) {
+    const here = peers.filter((p) => p.activeFile === file)
+    const dots =
+      here.length > 0
+        ? h(
+            'span',
+            { class: 'wx-peer-dots' },
+            ...here.map((p) =>
+              h('span', {
+                class: 'wx-peer-dot',
+                style: `background:${PEER_COLORS[p.color % PEER_COLORS.length]}`,
+                title: p.name,
+              })
+            )
+          )
+        : null
+    list.append(
+      h(
+        'button',
+        {
+          class: `wx-item${file === activeFile ? ' selected' : ''}`,
+          title: file,
+          onClick: () => send({ type: 'liveAction', action: 'switchFile', file }),
+        },
+        h('span', { class: 'wx-grow wx-mono wx-ellipsis' }, file),
+        dots
+      )
+    )
+  }
+  wrap.append(list)
+  return wrap
+}
+
+function renderCollaborate(): HTMLElement {
+  const body = h('div', { class: 'wx-pane-body' })
+
+  if (liveState.mode === 'idle') {
+    body.append(
+      h(
+        'p',
+        { class: 'wx-note' },
+        'Start a secure, host-led session on this file or folder, or join a co-author with a join code.'
+      ),
+      h(
+        'div',
+        { class: 'wx-row' },
+        h(
+          'button',
+          { class: 'wx-primary', onClick: () => send({ type: 'liveAction', action: 'start' }) },
+          'Start Live Session'
+        ),
+        h(
+          'button',
+          { class: 'wx-secondary', onClick: () => send({ type: 'liveAction', action: 'join' }) },
+          'Join Session'
+        )
+      )
+    )
+    return body
+  }
+
+  if (liveState.mode === 'hosting') {
+    const label =
+      liveState.scope === 'folder' && liveState.folderName
+        ? `Hosting · ${liveState.folderName}/`
+        : `Hosting · ${liveState.fileName}`
+    body.append(
+      h(
+        'div',
+        { class: 'wx-row' },
+        h('span', { class: 'wx-grow wx-accent wx-ellipsis', title: label }, label),
+        h('span', { class: 'wx-dim' }, `${liveState.peers.length} peer${liveState.peers.length === 1 ? '' : 's'}`)
+      ),
+      h(
+        'div',
+        { class: 'wx-row' },
+        h(
+          'button',
+          { class: 'wx-primary', onClick: () => send({ type: 'liveAction', action: 'copyJoinCode' }) },
+          'Copy Join Link'
+        ),
+        h(
+          'button',
+          { class: 'wx-secondary', onClick: () => send({ type: 'liveAction', action: 'stop' }) },
+          'Stop Session'
+        )
+      )
+    )
+    if (liveState.peers.length > 0) {
+      const list = h('div', { class: 'wx-list' })
+      for (const peer of liveState.peers) {
+        list.append(
+          h(
+            'div',
+            { class: 'wx-row' },
+            h('span', {
+              class: 'wx-peer-dot',
+              style: `background:${PEER_COLORS[peer.color % PEER_COLORS.length]}`,
+            }),
+            h('span', { class: 'wx-grow wx-ellipsis' }, `${peer.name} [${peer.authorId}] · ${peer.role}`),
+            link('Kick', () => send({ type: 'liveAction', action: 'kick', peerId: peer.peerId }))
+          )
+        )
+      }
+      body.append(list)
+    }
+    const filesEl = renderLiveFilesList(liveState.files, liveState.activeFile, liveState.peers)
+    if (filesEl) body.append(filesEl)
+    return body
+  }
+
+  // Guest mode
+  const guestLabel =
+    liveState.scope === 'folder' && liveState.folderName
+      ? `Joined · ${liveState.folderName}/`
+      : `Joined · ${liveState.hostName}`
+  body.append(
+    h(
+      'div',
+      { class: 'wx-row' },
+      h('span', { class: 'wx-grow wx-accent wx-ellipsis', title: guestLabel }, guestLabel),
+      h('span', { class: 'wx-dim' }, liveState.role === 'suggest' ? 'Suggest' : 'Editor')
+    ),
+    h(
+      'div',
+      { class: 'wx-row' },
+      h(
+        'button',
+        { class: 'wx-secondary', onClick: () => send({ type: 'liveAction', action: 'stop' }) },
+        'Leave Session'
+      )
+    )
+  )
+  const filesEl = renderLiveFilesList(liveState.files, liveState.activeFile, liveState.peers)
+  if (filesEl) body.append(filesEl)
+  return body
+}
+
 function render(): void {
+  const rootScrollTop = root.scrollTop
   const scrollTops = Array.from(root.querySelectorAll('.wx-scroll')).map((el) => el.scrollTop)
   root.textContent = ''
 
+  const collabBadge =
+    liveState.mode === 'hosting'
+      ? `Live · ${liveState.peers.length}`
+      : liveState.mode === 'guest'
+        ? 'Joined'
+        : null
+
+  const collabSection = h(
+    'section',
+    { class: 'wx-pane' },
+    paneHeader(
+      'Collaborate',
+      ui.collaborateOpen,
+      () => {
+        ui.collaborateOpen = !ui.collaborateOpen
+        persist()
+        render()
+      },
+      collabBadge ? h('span', { class: 'wx-accent wx-header-extra' }, collabBadge) : null
+    ),
+    ui.collaborateOpen ? renderCollaborate() : null
+  )
+
   if (!fileName) {
     root.append(
+      collabSection,
       h(
         'div',
         { class: 'wx-empty' },
@@ -853,6 +1038,7 @@ function render(): void {
           : null
       )
     )
+    root.scrollTop = rootScrollTop
     return
   }
 
@@ -861,6 +1047,7 @@ function render(): void {
 
   const reviewCount = report?.review.length ?? 0
   root.append(
+    collabSection,
     h(
       'section',
       { class: 'wx-pane' },
@@ -940,6 +1127,7 @@ function render(): void {
   root.querySelectorAll('.wx-scroll').forEach((el, i) => {
     if (scrollTops[i] !== undefined) el.scrollTop = scrollTops[i]
   })
+  root.scrollTop = rootScrollTop
   if (revealSelectedInList) {
     const selected = root.querySelector('.wx-layout .wx-item.selected') as HTMLElement | null
     selected?.scrollIntoView({ block: 'nearest' })
@@ -988,6 +1176,9 @@ window.addEventListener('message', (event: MessageEvent<HostToSidebarMessage>) =
     case 'zotero':
       zotero = message.status
       zoteroBusy = Boolean(message.busy)
+      break
+    case 'liveState':
+      liveState = message.state
       break
   }
   render()

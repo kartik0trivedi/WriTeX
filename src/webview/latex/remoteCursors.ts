@@ -83,8 +83,8 @@ const remoteCursorsField = StateField.define<RemoteCursorMap>({
       for (const [id, peer] of prev.peers.entries()) {
         nextPeers.set(id, {
           ...peer,
-          cursor: tr.changes.mapPos(peer.cursor),
-          anchor: tr.changes.mapPos(peer.anchor),
+          cursor: tr.changes.mapPos(peer.cursor, 1),
+          anchor: tr.changes.mapPos(peer.anchor, 1),
         })
       }
       changed = true

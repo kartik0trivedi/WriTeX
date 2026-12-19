@@ -3,7 +3,7 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import * as vscode from 'vscode'
 import { DEFAULT_MARKER_STATE, LAYOUT_CATEGORIES, type MarkerState } from '../shared/layout'
-import type { HostToWebviewMessage, LayoutReport, WebviewToHostMessage } from '../shared/messages'
+import type { HostToWebviewMessage, LayoutReport, LiveSessionState, WebviewToHostMessage } from '../shared/messages'
 import { bibKeys, usesBiblatex } from '../shared/project'
 import { reviewSetupChanges } from '../shared/review'
 import type {
@@ -63,6 +63,27 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
   static readonly viewId = 'writex.sidebar'
 
   private view?: vscode.WebviewView
+  private liveState: LiveSessionState = { mode: 'idle' }
+  private liveActionHandler: ((
+    action: 'start' | 'join' | 'stop' | 'copyJoinCode' | 'kick' | 'switchFile',
+    peerId?: string,
+    file?: string
+  ) => void) | null = null
+
+  setLiveActionHandler(
+    fn: (
+      action: 'start' | 'join' | 'stop' | 'copyJoinCode' | 'kick' | 'switchFile',
+      peerId?: string,
+      file?: string
+    ) => void
+  ): void {
+    this.liveActionHandler = fn
+  }
+
+  setLiveState(state: LiveSessionState): void {
+    this.liveState = state
+    this.post({ type: 'liveState', state })
+  }
   private readonly panels = new Map<vscode.WebviewPanel, PanelEntry>()
   private active?: vscode.WebviewPanel
   private markers: MarkerState
@@ -125,6 +146,7 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
       else if (this.active === event.webviewPanel) {
         this.active = undefined
         this.pushState()
+        this.post({ type: 'liveState', state: this.liveState })
       }
     })
 
@@ -134,6 +156,7 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
       if (this.active === panel) {
         this.active = undefined
         this.pushState()
+        this.post({ type: 'liveState', state: this.liveState })
       }
     })
   }
@@ -510,6 +533,7 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
     switch (message.type) {
       case 'ready':
         this.pushState()
+        this.post({ type: 'liveState', state: this.liveState })
         void this.checkZotero()
         await this.refreshGrammar()
         if (panel) {
@@ -592,6 +616,10 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
         if (panel) {
           void panel.webview.postMessage({ type: 'setSuggesting', on: message.on } satisfies HostToWebviewMessage)
         }
+        return
+
+      case 'liveAction':
+        this.liveActionHandler?.(message.action, message.peerId, message.file)
         return
     }
   }
