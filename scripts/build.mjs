@@ -21,6 +21,12 @@ const builds = [
     loader: { '.css': 'css', '.woff2': 'file', '.woff': 'file', '.ttf': 'file' },
   },
   {
+    entryPoints: ['src/webview/browserGuest.ts'],
+    outfile: 'dist/browserGuest.js',
+    platform: 'browser',
+    format: 'iife',
+  },
+  {
     entryPoints: ['src/sidebar/main.ts'],
     outfile: 'dist/sidebar.js',
     platform: 'browser',

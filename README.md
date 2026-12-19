@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="media/logo.svg" alt="WriTeX logo" width="96" height="96" />
+  <img src="media/icon.png" alt="WriTeX logo" width="96" height="96" />
 </p>
 
 <h1 align="center">WriTeX — Visual LaTeX Editor for VS Code</h1>
@@ -10,12 +10,35 @@
 
 ## Why WriTeX
 
-LaTeX produces clean documents, but raw markup slows down writing and review.
+It all started from my personal need.
+
+I use LaTeX because it produces clean documents, but raw markup slows down writing and review. Most writing requires collaboration, and outside of Git, LaTeX isn't very collaboration-friendly.
 
 WriTeX has two goals:
 
 1. **Make LaTeX easy to start.** You can write, format text, edit tables, and set up pages much like in Microsoft Word. You do not need to memorize LaTeX commands first.
-2. **Collaborate without centralized tools.** You do not need Overleaf or its clones to work with co-authors. WriTeX keeps your document as a plain `.tex` file so you can share it through **Git**, while giving you Word-style **comments** and **tracked changes** right beside the text.
+2. **Collaborate without centralized tools.** You do not need Overleaf or its clones to work with co-authors. WriTeX keeps your document as plain `.tex` files for **Git** (async work), adds **Word-style comments and tracked changes**, and includes **host-led Live Sessions** for real-time editing directly from your computer.
+
+## How WriTeX Compares
+
+WriTeX is not meant to replace every writing tool. Each approach comes with real trade-offs — WriTeX sits as a **middle pathway** between pure Git/LaTeX, cloud LaTeX editors, and traditional word processors. Other emerging LaTeX writing environments exist; WriTeX relies on one of the most common IDE platforms, so there's no new software install. But yeah, will have to install the extension.
+
+### WriTeX vs. Word Processors (Microsoft Word, Google Docs)
+
+| Dimension | Microsoft Word / Google Docs | WriTeX (LaTeX + Git) |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **File format & versioning** | `.docx` is a compressed ZIP archive (hard to diff in Git). Google Docs has effortless built-in history, but it lives inside Google's platform. | Plain-text `.tex` files work naturally with **Git** (clean diffs, branches, offline history). The flip side: Git takes more setup than Google Docs' automatic history. Git adds one things for the team to lean. |
+| **Math, citations & layout** | Fast for freeform layout and everyday documents; math and large bibliographies can get fragile. | Strong for equations, cross-references, BibTeX/Zotero citations, and journal classes, while keeping a Word-like visual editing surface. |
+| **Comments & review** | Mature margin comments and Track Changes that almost everyone already knows. | Brings Word-style margin comments and Suggest mode into `.tex` via the standard `changes` package, though non-LaTeX co-authors may still prefer `.docx` or Google Docs for quick reviews. |
+
+### WriTeX vs. Overleaf (and Cloud LaTeX Clones)
+
+| Dimension                                | Overleaf & Cloud Clones                                                                                                                                                                                                    | WriTeX                                                                                                                                                                                                                     |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Architecture**                   | **Central server:** always-on access, zero local TeX install, and co-authors can edit even when your laptop is closed. Trade-off: account/plan limits, compile timeouts, and hosting drafts on a third-party server. | **Serverless & local-first:** lean, free, works offline, and keeps unpublished manuscripts on your own machine. Trade-off: you install TeX locally, and Live Sessions only run while the Host's computer is online.  |
+| **Collaboration model**            | Always-on cloud workspace (Git sync is typically a paid add-on).                                                                                                                                                           | **Middle pathway:** use **Git** for asynchronous work, and start an on-demand, end-to-end encrypted **Live Session** (in VS Code or a browser) whenever you want to co-edit in real time.                |
+| **Visual grammar & custom macros** | Fixed built-in LaTeX-to-visual support; unsupported journal classes or custom macros fall back to raw TeX blocks.                                                                                                          | **Extensible visual grammar:** auto-discovers `.cls`/`.sty` commands and lets you map custom macros in one click or share `.writex/*.json` rule packs (trade-off: rare macros may need a quick one-time rule). |
+| **PDF compilation**                | Runs in the cloud provider's container.                                                                                                                                                                                    | Runs locally on your own TeX distribution (fast, unlimited compile time, custom local packages).                                                                                                                           |
 
 ## Requirements
 
@@ -23,6 +46,7 @@ WriTeX has two goals:
 - **A TeX distribution** (such as TeX Live, MacTeX, or MiKTeX) to compile PDFs.
 - **LaTeX Workshop** (recommended) to build and view PDFs. WriTeX pairs with LaTeX Workshop and does not bundle its own PDF viewer.
 - **Zotero + Better BibTeX** (optional) to insert citations from your Zotero library.
+- **Tailscale** or **`cloudflared`** (optional) to share Live Sessions with remote co-authors over the internet.
 
 ### LaTeX Packages Used by WriTeX
 
@@ -34,6 +58,19 @@ WriTeX uses standard LaTeX packages for formatting, page setup, and review marks
 | Page Setup (paper size, margins, line spacing) | `geometry`, `setspace`                                                                          |
 | Math, images, and hyperlinks                   | `amsmath`, `amssymb`, `graphicx`, `hyperref`                                                |
 | Starter templates (optional)                   | `apa7`, `babel`, `csquotes`, `biblatex` (APA 7); `beamer` (slides); `booktabs` (tables) |
+
+## Install
+
+1. Download the latest `writex-*.vsix` file from [GitHub Releases](https://github.com/kartik0trivedi/WriTeX/releases).
+2. In VS Code or VSCodium, open the **Extensions** panel (`Cmd+Shift+X` / `Ctrl+Shift+X`).
+3. Click **`•••`** (top right of the Extensions panel) → **Install from VSIX…** and select the downloaded file.
+
+Or install from the terminal:
+
+```bash
+code --install-extension writex-0.5.0.vsix        # VS Code
+codium --install-extension writex-0.5.0.vsix      # VSCodium
+```
 
 ## Quick Start
 
@@ -64,12 +101,17 @@ Switch back to raw LaTeX source at any time with the **Source** button or `Cmd+A
 - **Cross-Reference and Label picker (`#`):** Pick any `\label` in your project to insert `\ref` or `\eqref` without typos. Add new `\label` anchors in one click from the same menu.
 - **Zotero integration:** Press `Cmd+Alt+C` / `Ctrl+Alt+C` to pick citations from Zotero (Better BibTeX). WriTeX inserts `\cite{...}` and updates your `.bib` file.
 
-### Collaboration (Git + Comments)
+### Collaboration (Git + Comments + Live Sessions)
 
 - **Margin comments (Word-style):** Highlight text and add comments in the right margin. Edit comments in place, add replies, delete replies, or resolve threads with `✓`.
 - **Tracked changes (Suggest mode):** Turn on **Suggest** to record insertions, deletions, and replacements using the standard LaTeX `changes` package (`\added`, `\deleted`, `\replaced`, `\comment`, `\highlight`).
 - **Markup views:** Switch between **All markup**, **Simple markup**, and **No markup** from the top bar.
 - **Git-ready author identity:** WriTeX reads your name from `writex.review.authorName`, then `git config user.name`, then your system username. Everything saves as standard LaTeX so Git diffs stay clean.
+- **Host-led Live Sessions (P2P):** Click **Live** in the top bar (or **Collaborate → Start Live Session** in the sidebar) to co-edit in real time with no central server:
+  - **File or Folder sharing:** Share one `.tex` file or a whole Folder (allowlisted `.tex`, `.bib`, `.sty`, `.cls`, `.bst` files and read-only figures; dotfiles, scripts, and external symlinks are never shared).
+  - **VS Code or Browser Guests:** Co-authors can join inside VS Code/VSCodium or directly in a web browser with zero installation, keeping Word-style margin comments, colored live cursors, custom grammar rules, and a collapsible Folder file switcher.
+  - **Private or Public links:** Host on **This computer only (`127.0.0.1`)**, auto-detected **Tailscale (`100.x.y.z`)**, **Local Wi-Fi / LAN**, **Tailscale Funnel** (`*.ts.net` HTTPS), or **Cloudflare Quick Tunnel** (`cloudflared`).
+  - **Security & Git attribution:** Every session uses hybrid post-quantum E2E encryption (`X25519 + ML-KEM-768 + AES-256-GCM`), a Host Admit/Deny gate, server-enforced **Suggest Only** mode, a pre-compile LaTeX safety check across all shared files, and `.writex/collaborators.json` with ready-to-copy `Co-authored-by:` Git trailers at session end. See [docs/live-collaboration.md](docs/live-collaboration.md) for the full guide.
 
 ### Extensible Visual Grammar (Custom Commands and Packages)
 
@@ -95,6 +137,7 @@ No single editor can hardcode every LaTeX package, journal class, or custom macr
 
 ### WriTeX Sidebar
 
+- **Collaborate:** Start, join, or stop Live Sessions, copy the join link, manage connected peers, and switch between shared Folder files.
 - **Project:** Detects your main `.tex` file, lists all `\input`/`\include` files and sections, and compiles the main file when you build a PDF.
 - **Commands:** Shows active grammar rules, custom commands, Zotero status, and preamble tools.
 - **Layout:** Toggles color-coded layout markers for spacing, breaks, indentation, alignment, and labels.
@@ -109,15 +152,6 @@ No single editor can hardcode every LaTeX package, journal class, or custom macr
 | Insert citation from Zotero        | `Cmd+Alt+C`                     | `Ctrl+Alt+C`                     |
 | Bold / Italic / Code / Inline Math | `Cmd+B` / `I` / `E` / `M` | `Ctrl+B` / `I` / `E` / `M` |
 
-## Development
+## Contributing
 
-WriTeX is built with **CodeMirror 6**, a custom **Lezer** LaTeX grammar, and **KaTeX**.
-
-```bash
-npm install
-npm run check     # typecheck + vitest + production bundle
-npm run watch     # rebuild on file changes
-npm run package   # build writex-*.vsix
-```
-
-Press `F5` in VS Code to launch the Extension Development Host and open any `.tex` file.
+Want to build WriTeX from source or contribute? See [CONTRIBUTING.md](CONTRIBUTING.md).
