@@ -1,6 +1,6 @@
 # WriTeX — Visual LaTeX Editor for VS Code
 
-WriTeX is a free, MIT-licensed visual LaTeX editor for VS Code and VSCodium.
+WriTeX is a free, MIT-licensed visual LaTeX editor for VS Code and clones.
 
 ## Why WriTeX
 
@@ -13,9 +13,21 @@ WriTeX has two goals:
 
 ## Requirements
 
-- **VS Code** or **VSCodium** (1.95 or newer).
+- **VS Code** or **VSCodium** (1.95 or newer; also tested on Antigravity).
+- **A TeX distribution** (such as TeX Live, MacTeX, or MiKTeX) to compile PDFs.
 - **LaTeX Workshop** (recommended) to build and view PDFs. WriTeX pairs with LaTeX Workshop and does not bundle its own PDF viewer.
 - **Zotero + Better BibTeX** (optional) to insert citations from your Zotero library.
+
+### LaTeX Packages Used by WriTeX
+
+WriTeX uses standard LaTeX packages for formatting, page setup, and review marks. Make sure your TeX distribution has these packages installed (included in full TeX Live / MacTeX installs, or installed on demand by MiKTeX):
+
+| Feature | Required LaTeX Packages |
+| --- | --- |
+| Comments and Suggest mode (tracked changes) | `changes` (added automatically on your first comment or suggestion) |
+| Page Setup (paper size, margins, line spacing) | `geometry`, `setspace` |
+| Math, images, and hyperlinks | `amsmath`, `amssymb`, `graphicx`, `hyperref` |
+| Starter templates (optional) | `apa7`, `babel`, `csquotes`, `biblatex` (APA 7); `beamer` (slides); `booktabs` (tables) |
 
 ## Quick Start
 
@@ -29,27 +41,32 @@ Switch back to raw LaTeX source at any time with the **Source** button or `Cmd+A
 ## Features
 
 ### Writing and Formatting
+
 - **Top editing bar and floating pill toolbar:** Switch block styles (`Body`, `Heading 1–3`, `Quote`), toggle **Bold**, *Italic*, Underline, Small Caps, Code, and Clear Formatting.
 - **Clean inline editing:** Formatted text stays styled while you edit words inside it. Raw syntax appears only when you touch the delimiters.
 - **Page Setup menu:** Change paper size, font size, margins, columns, line spacing, and footnote style without editing the preamble by hand.
 - **Starter templates:** Initialize new `.tex` files with common academic and presentation layouts, or point `writex.templatesDirectory` to your own templates.
 
 ### Tables, Math, and Images
+
 - **Editable graphical tables:** Click any table cell to edit it in place. Use `Tab`, `Shift+Tab`, and `Enter` to move between cells. Add rows (`+ Row`), add columns (`+ Col`), or open raw `LaTeX` from the table footer.
 - **Offline KaTeX math:** Renders inline math (`$...$`), display math (`$$...$$`, `\[...\]`), and math environments (`equation`, `align`, `gather`, `multline`), including custom `\newcommand` macros. Includes a quick-insert math palette.
 - **Inline image previews:** Shows `\includegraphics` images on the page. Paste or drag an image into the editor to save it and insert the figure markup.
 
 ### Cross-References and Citations
+
 - **Cross-Reference and Label picker (`#`):** Pick any `\label` in your project to insert `\ref` or `\eqref` without typos. Add new `\label` anchors in one click from the same menu.
 - **Zotero integration:** Press `Cmd+Alt+C` / `Ctrl+Alt+C` to pick citations from Zotero (Better BibTeX). WriTeX inserts `\cite{...}` and updates your `.bib` file.
 
 ### Collaboration (Git + Comments)
+
 - **Margin comments (Word-style):** Highlight text and add comments in the right margin. Edit comments in place, add replies, delete replies, or resolve threads with `✓`.
 - **Tracked changes (Suggest mode):** Turn on **Suggest** to record insertions, deletions, and replacements using the standard LaTeX `changes` package (`\added`, `\deleted`, `\replaced`, `\comment`, `\highlight`).
 - **Markup views:** Switch between **All markup**, **Simple markup**, and **No markup** from the top bar.
 - **Git-ready author identity:** WriTeX reads your name from `writex.review.authorName`, then `git config user.name`, then your system username. Everything saves as standard LaTeX so Git diffs stay clean.
 
 ### WriTeX Sidebar
+
 - **Project:** Detects your main `.tex` file, lists all `\input`/`\include` files and sections, and compiles the main file when you build a PDF.
 - **Commands:** Shows active grammar rules, custom commands, Zotero status, and preamble tools.
 - **Layout:** Toggles color-coded layout markers for spacing, breaks, indentation, alignment, and labels.
@@ -57,11 +74,11 @@ Switch back to raw LaTeX source at any time with the **Source** button or `Cmd+A
 
 ## Keyboard Shortcuts
 
-| Action | macOS | Windows / Linux |
-| --- | --- | --- |
-| Toggle Visual / Source view | `Cmd+Alt+E` | `Ctrl+Alt+E` |
-| Build PDF (via LaTeX Workshop) | `Cmd+Alt+B` | `Ctrl+Alt+B` |
-| Insert citation from Zotero | `Cmd+Alt+C` | `Ctrl+Alt+C` |
+| Action                             | macOS                             | Windows / Linux                    |
+| ---------------------------------- | --------------------------------- | ---------------------------------- |
+| Toggle Visual / Source view        | `Cmd+Alt+E`                     | `Ctrl+Alt+E`                     |
+| Build PDF (via LaTeX Workshop)     | `Cmd+Alt+B`                     | `Ctrl+Alt+B`                     |
+| Insert citation from Zotero        | `Cmd+Alt+C`                     | `Ctrl+Alt+C`                     |
 | Bold / Italic / Code / Inline Math | `Cmd+B` / `I` / `E` / `M` | `Ctrl+B` / `I` / `E` / `M` |
 
 ## Development
