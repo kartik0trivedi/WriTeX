@@ -1,6 +1,7 @@
 .vscode/**
 .git/**
 .gitignore
+.writex/**
 .backup-*/**
 Claude outputs/**
 sandbox/**
@@ -9,6 +10,8 @@ src/**
 scripts/**
 test/**
 examples/**
+TODO.md
+*.code-workspace
 tsconfig.json
 vitest.config.ts
 *.vsix

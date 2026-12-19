@@ -7,6 +7,7 @@ src/webview/latex/generated/
 # Local backups and assistant exports
 .backup-*/
 Claude outputs/
+.writex/
 
 # Scratch folder for trying LaTeX files in WriTeX (never committed)
 sandbox/
