@@ -1,0 +1,28 @@
+cff-version: 1.2.0
+title: "WriTeX: A Local-First Visual LaTeX Editor for VS Code"
+message: "If you use WriTeX in your research or writing, please cite it using the metadata below."
+type: software
+authors:
+  - given-names: Kartik
+    family-names: Trivedi
+    affiliation: "The Heller School for Social Policy and Management, Brandeis University"
+repository-code: "https://github.com/kartik0trivedi/WriTeX"
+url: "https://open-vsx.org/extension/writex/writex"
+abstract: >-
+  WriTeX is a free, MIT-licensed visual (WYSIWYG) LaTeX editor for VS Code and
+  VSCodium. It combines lossless .tex editing, offline KaTeX math rendering,
+  editable graphical tables, extensible JSON visual grammars, Word-style margin
+  comments via the LaTeX changes package, and host-led, post-quantum end-to-end
+  encrypted peer-to-peer live collaboration.
+keywords:
+  - LaTeX
+  - WYSIWYG
+  - visual editor
+  - VS Code
+  - VSCodium
+  - academic writing
+  - peer-to-peer collaboration
+  - Open VSX
+license: MIT
+version: "0.5.2"
+date-released: "2026-12-20"

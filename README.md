@@ -10,7 +10,10 @@
 
 <p align="center">
   <a href="https://open-vsx.org/extension/writex/writex"><img src="https://img.shields.io/open-vsx/v/writex/writex?label=Open%20VSX&color=blue" alt="Open VSX Version" /></a>
+  <a href="https://open-vsx.org/extension/writex/writex"><img src="https://img.shields.io/open-vsx/dt/writex/writex?label=Open%20VSX%20Downloads&color=007acc" alt="Open VSX Downloads" /></a>
   <a href="https://github.com/kartik0trivedi/WriTeX/releases"><img src="https://img.shields.io/github/v/release/kartik0trivedi/WriTeX?label=Release" alt="GitHub Release" /></a>
+  <a href="https://github.com/kartik0trivedi/WriTeX/releases"><img src="https://img.shields.io/github/downloads/kartik0trivedi/WriTeX/total?label=VSIX%20Downloads" alt="VSIX Downloads" /></a>
+  <a href="https://github.com/kartik0trivedi/WriTeX/stargazers"><img src="https://img.shields.io/github/stars/kartik0trivedi/WriTeX" alt="GitHub Stars" /></a>
   <a href="https://github.com/kartik0trivedi/WriTeX/actions/workflows/ci.yml"><img src="https://github.com/kartik0trivedi/WriTeX/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License" /></a>
 </p>
@@ -84,7 +87,7 @@ codium --install-extension writex.writex
 Or install from the terminal:
 
 ```bash
-code --install-extension writex-0.5.1.vsix
+code --install-extension writex-0.5.2.vsix
 ```
 
 ## Quick Start

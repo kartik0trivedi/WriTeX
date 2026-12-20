@@ -2,6 +2,12 @@
 
 All notable changes to **WriTeX** are documented in this file.
 
+## [0.5.2] - 2026-12-20
+
+### Added
+- Added `CITATION.cff` for GitHub and Zenodo software citation metadata.
+- Added Open VSX keywords, repository homepage, Install/FAQ sections, and download/star badges in `README.md`.
+
 ## [0.5.0] - 2026-12-19
 
 ### Added
