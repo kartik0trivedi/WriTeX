@@ -15,6 +15,7 @@
   <a href="https://github.com/kartik0trivedi/WriTeX/releases"><img src="https://img.shields.io/github/downloads/kartik0trivedi/WriTeX/total?label=VSIX%20Downloads" alt="VSIX Downloads" /></a>
   <a href="https://github.com/kartik0trivedi/WriTeX/stargazers"><img src="https://img.shields.io/github/stars/kartik0trivedi/WriTeX" alt="GitHub Stars" /></a>
   <a href="https://github.com/kartik0trivedi/WriTeX/actions/workflows/ci.yml"><img src="https://github.com/kartik0trivedi/WriTeX/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://doi.org/10.5281/zenodo.25459793"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.25459793.svg" alt="DOI" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License" /></a>
 </p>
 
