@@ -5,7 +5,7 @@ type: software
 authors:
   - given-names: Kartik
     family-names: Trivedi
-    affiliation: "The Heller School for Social Policy and Management, Brandeis University"
+    affiliation: "The Heller School for Social Policy and Management, Brandeis University"; "IIDM Llp."
 repository-code: "https://github.com/kartik0trivedi/WriTeX"
 url: "https://open-vsx.org/extension/writex/writex"
 abstract: >-
