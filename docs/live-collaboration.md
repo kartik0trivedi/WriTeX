@@ -69,7 +69,7 @@ When you share a **Folder**, WriTeX applies a strict file allowlist so private n
 
 ## Security & Privacy
 
-- **Hybrid Post-Quantum E2E Encryption:** Every WebSocket connection performs an ephemeral **`X25519` + `ML-KEM-768` (NIST FIPS 203)** key exchange combined with the 256-bit session token via `HKDF-SHA-256`, encrypting all document edits and cursors with directional **`AES-256-GCM`** and monotonic anti-replay nonces. Even when using a public tunnel, the tunnel provider sees only opaque ciphertext.
+- **Hybrid Post-Quantum E2E Encryption:** Every WebSocket connection performs an ephemeral **`X25519` + `ML-KEM-768` (NIST FIPS 203)** key exchange combined with the 256-bit session token via `HKDF-SHA-256`, encrypting all document edits, comments, cursors, shared figures, and compiled PDFs with directional **`AES-256-GCM`** and monotonic anti-replay nonces. No user content is ever served over plain HTTP, so even when using a public tunnel, the tunnel provider sees only opaque ciphertext.
 - **Private URL tokens:** The 256-bit session token is placed in the URL `#fragment` (which browsers never send to HTTP servers or proxy logs) and verified inside the encrypted WebSocket handshake using constant-time comparison.
 - **Pre-compile LaTeX safety check:** While a Live Session is active, WriTeX scans all shared `.tex`, `.sty`, and `.cls` files before building a PDF and blocks dangerous shell/file primitives (`\write18`, `\directlua`, path traversal like `\input{../../...}`). WriTeX never passes `--shell-escape`.
 - **Automatic cleanup:** Sessions cap at 5 concurrent guests, rate-limit failed authentication attempts, and close automatically after 2 hours of inactivity or when the Host exits VS Code.

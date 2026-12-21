@@ -141,9 +141,79 @@ let guestState: Record<string, unknown> = {}
 let ws: WebSocket | null = null
 let pqChannel: BrowserPqChannel | null = null
 let sendChain: Promise<void> = Promise.resolve()
-const ydoc = new Y.Doc()
+let ydoc = new Y.Doc()
 let docVersion = 1
-let pdfToken: string | undefined
+let hasPdf = false
+let assetReqSeq = 0
+let lastPdfBlobUrl: string | null = null
+const figureBlobCache = new Map<string, string>()
+
+function resetBrowserSession(reason = 'Disconnected from live session'): void {
+  pqChannel = null
+  sendChain = Promise.resolve()
+  ydoc = new Y.Doc()
+  for (const [, pending] of pendingAssets) {
+    pending.reject(new Error(reason))
+  }
+  pendingAssets.clear()
+  for (const url of figureBlobCache.values()) {
+    URL.revokeObjectURL(url)
+  }
+  figureBlobCache.clear()
+  if (lastPdfBlobUrl) {
+    URL.revokeObjectURL(lastPdfBlobUrl)
+    lastPdfBlobUrl = null
+  }
+}
+
+interface PendingAssetFetch {
+  mime: string
+  total: number
+  chunks: Array<Uint8Array | undefined>
+  received: number
+  resolve: (result: { mime: string; blobUrl: string }) => void
+  reject: (err: Error) => void
+}
+const pendingAssets = new Map<string, PendingAssetFetch>()
+
+function fetchEncryptedAsset(
+  kind: 'pdf' | 'figure',
+  relPath?: string
+): Promise<{ mime: string; blobUrl: string }> {
+  if (kind === 'figure' && relPath) {
+    const cached = figureBlobCache.get(relPath)
+    if (cached) return Promise.resolve({ mime: 'application/octet-stream', blobUrl: cached })
+  }
+  const requestId = `asset-${++assetReqSeq}`
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      if (pendingAssets.delete(requestId)) {
+        reject(new Error('Timed out waiting for encrypted asset from host.'))
+      }
+    }, 20_000)
+    pendingAssets.set(requestId, {
+      mime: kind === 'pdf' ? 'application/pdf' : 'application/octet-stream',
+      total: 0,
+      chunks: [],
+      received: 0,
+      resolve: (res) => {
+        window.clearTimeout(timer)
+        if (kind === 'figure' && relPath) figureBlobCache.set(relPath, res.blobUrl)
+        resolve(res)
+      },
+      reject: (err) => {
+        window.clearTimeout(timer)
+        reject(err)
+      },
+    })
+    sendEncrypted({
+      type: 'fetch_asset',
+      requestId,
+      kind,
+      ...(relPath ? { path: relPath } : {}),
+    })
+  })
+}
 let entryFile = ''
 let activeFile = ''
 let sharedFiles: string[] = []
@@ -163,7 +233,7 @@ function browserCapabilities(): EditorCapabilities {
     zotero: false,
     sourceToggle: false,
     imageUpload: false,
-    buildPdf: Boolean(pdfToken),
+    buildPdf: hasPdf,
   }
 }
 
@@ -336,11 +406,15 @@ function sendEncrypted(payload: Record<string, unknown>): void {
   if (!ws || ws.readyState !== WebSocket.OPEN || !pqChannel) return
   const socket = ws
   const chan = pqChannel
-  sendChain = sendChain.then(async () => {
-    if (socket.readyState !== WebSocket.OPEN) return
-    const frame = await chan.encryptJson(payload)
-    socket.send(JSON.stringify(frame))
-  })
+  sendChain = sendChain
+    .then(async () => {
+      if (socket.readyState !== WebSocket.OPEN || pqChannel !== chan) return
+      const frame = await chan.encryptJson(payload)
+      socket.send(JSON.stringify(frame))
+    })
+    .catch((err) => {
+      console.error('[WriTeX Live] Failed to send encrypted frame:', err)
+    })
 }
 
 function applyLocalDiffToYjs(nextText: string): void {
@@ -422,14 +496,25 @@ function applyLocalDiffToYjs(nextText: string): void {
       }
 
       case 'resolveResource':
-        if (pdfToken && sharedScope === 'folder') {
+        if (sharedScope === 'folder') {
           const cleaned = msg.path.replace(/^\.\//, '')
-          emitToWebview({
-            type: 'resourceResolved',
-            requestId: msg.requestId,
-            path: msg.path,
-            uri: `/project-asset?path=${encodeURIComponent(cleaned)}&t=${encodeURIComponent(pdfToken)}`,
-          })
+          void fetchEncryptedAsset('figure', cleaned)
+            .then(({ blobUrl }) => {
+              emitToWebview({
+                type: 'resourceResolved',
+                requestId: msg.requestId,
+                path: msg.path,
+                uri: blobUrl,
+              })
+            })
+            .catch((err) => {
+              emitToWebview({
+                type: 'resourceResolved',
+                requestId: msg.requestId,
+                path: msg.path,
+                error: err instanceof Error ? err.message : 'Asset unavailable',
+              })
+            })
         } else {
           emitToWebview({
             type: 'resourceResolved',
@@ -451,8 +536,32 @@ function applyLocalDiffToYjs(nextText: string): void {
         return
 
       case 'runCommand':
-        if ((msg.command === 'buildPdf' || msg.command === 'viewPdf') && pdfToken) {
-          window.open(`/session.pdf?t=${encodeURIComponent(pdfToken)}`, '_blank', 'noopener')
+        if ((msg.command === 'buildPdf' || msg.command === 'viewPdf') && hasPdf) {
+          const pdfWin = window.open('', '_blank')
+          if (pdfWin) {
+            pdfWin.document.title = 'WriTeX Live — Decrypting PDF…'
+            pdfWin.document.body.style.fontFamily =
+              '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif'
+            pdfWin.document.body.style.padding = '24px'
+            pdfWin.document.body.textContent = 'Decrypting PDF over post-quantum E2E channel…'
+          }
+          void fetchEncryptedAsset('pdf')
+            .then(({ blobUrl }) => {
+              if (lastPdfBlobUrl) URL.revokeObjectURL(lastPdfBlobUrl)
+              lastPdfBlobUrl = blobUrl
+              if (pdfWin && !pdfWin.closed) {
+                pdfWin.location.href = blobUrl
+              } else {
+                window.open(blobUrl, '_blank', 'noopener')
+              }
+            })
+            .catch((err) => {
+              const errMsg = err instanceof Error ? err.message : 'Could not load PDF.'
+              if (pdfWin && !pdfWin.closed) {
+                pdfWin.document.title = 'WriTeX Live — PDF unavailable'
+                pdfWin.document.body.textContent = errMsg
+              }
+            })
         }
         return
 
@@ -520,6 +629,7 @@ window.addEventListener('DOMContentLoaded', () => {
     statusEl.classList.remove('err')
     statusEl.textContent = 'Establishing post-quantum encrypted connection…'
 
+    resetBrowserSession('Starting new connection')
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
     const socket = new WebSocket(`${proto}//${window.location.host}`)
     ws = socket
@@ -531,6 +641,7 @@ window.addEventListener('DOMContentLoaded', () => {
     })
 
     socket.addEventListener('close', (ev) => {
+      resetBrowserSession(ev.reason || 'Connection closed')
       if (!gate.classList.contains('hidden')) {
         statusEl.textContent = ev.reason || 'Connection closed by host.'
         statusEl.classList.add('err')
@@ -543,14 +654,18 @@ window.addEventListener('DOMContentLoaded', () => {
       }
     })
 
+    let recvChain: Promise<void> = Promise.resolve()
+
     socket.addEventListener('message', (ev) => {
-      void (async () => {
-        let envelope: Record<string, unknown>
-        try {
-          envelope = JSON.parse(String(ev.data)) as Record<string, unknown>
-        } catch {
-          return
-        }
+      const rawData = String(ev.data)
+      recvChain = recvChain
+        .then(async () => {
+          let envelope: Record<string, unknown>
+          try {
+            envelope = JSON.parse(rawData) as Record<string, unknown>
+          } catch {
+            return
+          }
 
         if (!pqChannel) {
           if (envelope.type !== 'hello') return
@@ -594,7 +709,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
         if (msg.type === 'admitted' && typeof msg.state === 'string') {
           Y.applyUpdate(ydoc, fromBase64(msg.state), 'remote-init')
-          pdfToken = typeof msg.pdfToken === 'string' ? msg.pdfToken : undefined
+          hasPdf = Boolean(msg.hasPdf)
           guestRole = msg.role === 'suggest' ? 'suggest' : 'editor'
           hostName = String(msg.hostName ?? 'Host')
           sharedScope = msg.scope === 'folder' ? 'folder' : 'file'
@@ -676,10 +791,50 @@ window.addEventListener('DOMContentLoaded', () => {
           return
         }
 
+        if (msg.type === 'asset_chunk' && typeof msg.requestId === 'string') {
+          const pending = pendingAssets.get(msg.requestId)
+          if (!pending) return
+          const index = typeof msg.index === 'number' ? msg.index : 0
+          const total = typeof msg.total === 'number' ? msg.total : 1
+          const data = typeof msg.data === 'string' ? fromBase64(msg.data) : new Uint8Array(0)
+          if (typeof msg.mime === 'string') pending.mime = msg.mime
+          pending.total = total
+          if (!pending.chunks[index]) {
+            pending.chunks[index] = data
+            pending.received += 1
+          }
+          if (pending.received >= pending.total) {
+            pendingAssets.delete(msg.requestId)
+            const totalLen = pending.chunks.reduce((acc, c) => acc + (c?.length ?? 0), 0)
+            const merged = new Uint8Array(totalLen)
+            let offset = 0
+            for (const c of pending.chunks) {
+              if (!c) continue
+              merged.set(c, offset)
+              offset += c.length
+            }
+            const blobUrl = URL.createObjectURL(new Blob([merged], { type: pending.mime }))
+            pending.resolve({ mime: pending.mime, blobUrl })
+          }
+          return
+        }
+
+        if (msg.type === 'asset_error' && typeof msg.requestId === 'string') {
+          const pending = pendingAssets.get(msg.requestId)
+          if (pending) {
+            pendingAssets.delete(msg.requestId)
+            pending.reject(new Error(String(msg.error ?? 'Asset unavailable')))
+          }
+          return
+        }
+
         if (msg.type === 'peer_left' && typeof msg.peerId === 'string') {
           emitToWebview({ type: 'removeRemoteCursor', peerId: msg.peerId })
         }
-      })()
+        })
+        .catch((err) => {
+          console.error('[WriTeX Live] Failed to process encrypted frame:', err)
+        })
     })
   })
 })

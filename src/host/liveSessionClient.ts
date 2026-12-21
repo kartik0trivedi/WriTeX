@@ -60,6 +60,18 @@ export class LiveSessionClient {
   private ws: WebSocket | null = null
   private channel: PqChannel | null = null
   private admittedInfo: AdmittedSessionInfo | null = null
+  private assetReqSeq = 0
+  private readonly pendingAssets = new Map<
+    string,
+    {
+      mime: string
+      total: number
+      chunks: Array<Buffer | undefined>
+      received: number
+      resolve: (res: { mime: string; data: Buffer }) => void
+      reject: (err: Error) => void
+    }
+  >()
   private closed = false
 
   constructor(private readonly opts: LiveSessionClientOptions) {
@@ -218,6 +230,35 @@ export class LiveSessionClient {
           return
         }
 
+        if (msg.type === 'asset_chunk' && typeof msg.requestId === 'string') {
+          const pending = this.pendingAssets.get(msg.requestId)
+          if (!pending) return
+          const index = typeof msg.index === 'number' ? msg.index : 0
+          const total = typeof msg.total === 'number' ? msg.total : 1
+          const chunk = typeof msg.data === 'string' ? Buffer.from(msg.data, 'base64') : Buffer.alloc(0)
+          if (typeof msg.mime === 'string') pending.mime = msg.mime
+          pending.total = total
+          if (!pending.chunks[index]) {
+            pending.chunks[index] = chunk
+            pending.received += 1
+          }
+          if (pending.received >= pending.total) {
+            this.pendingAssets.delete(msg.requestId)
+            const merged = Buffer.concat(pending.chunks.filter((c): c is Buffer => Boolean(c)))
+            pending.resolve({ mime: pending.mime, data: merged })
+          }
+          return
+        }
+
+        if (msg.type === 'asset_error' && typeof msg.requestId === 'string') {
+          const pending = this.pendingAssets.get(msg.requestId)
+          if (pending) {
+            this.pendingAssets.delete(msg.requestId)
+            pending.reject(new Error(String(msg.error ?? 'Asset unavailable')))
+          }
+          return
+        }
+
         if (msg.type === 'peer_left' && typeof msg.peerId === 'string') {
           this.opts.onPeerLeft?.(msg.peerId)
           return
@@ -237,6 +278,7 @@ export class LiveSessionClient {
 
       ws.on('close', (_code, reasonBuf) => {
         const reason = reasonBuf?.toString('utf8') || 'Disconnected from live session'
+        this.rejectPendingAssets(reason)
         if (!settled) {
           settled = true
           reject(new Error(reason))
@@ -315,8 +357,44 @@ export class LiveSessionClient {
     this.ws.send(JSON.stringify(this.channel.encryptJson({ type: 'ensure_review_setup' })))
   }
 
+  /** Fetches a compiled PDF or shared Folder figure over the PQ-encrypted WebSocket channel. */
+  fetchAsset(kind: 'pdf' | 'figure', relPath?: string): Promise<{ mime: string; data: Buffer }> {
+    if (this.closed || !this.ws || this.ws.readyState !== WebSocket.OPEN || !this.channel) {
+      return Promise.reject(new Error('Not connected to live session'))
+    }
+    const requestId = `asset-${++this.assetReqSeq}`
+    return new Promise((resolve, reject) => {
+      this.pendingAssets.set(requestId, {
+        mime: kind === 'pdf' ? 'application/pdf' : 'application/octet-stream',
+        total: 0,
+        chunks: [],
+        received: 0,
+        resolve,
+        reject,
+      })
+      this.ws!.send(
+        JSON.stringify(
+          this.channel!.encryptJson({
+            type: 'fetch_asset',
+            requestId,
+            kind,
+            ...(relPath ? { path: relPath } : {}),
+          })
+        )
+      )
+    })
+  }
+
+  private rejectPendingAssets(reason: string): void {
+    for (const [, pending] of this.pendingAssets) {
+      pending.reject(new Error(reason))
+    }
+    this.pendingAssets.clear()
+  }
+
   disconnect(): void {
     this.closed = true
+    this.rejectPendingAssets('Guest left session')
     this.channel?.destroy()
     this.channel = null
     if (this.ws) {

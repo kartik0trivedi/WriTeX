@@ -235,6 +235,8 @@ export function isAllowedSuggestEdit(prevText: string, nextText: string): boolea
 const MAX_FRAME_BYTES = 1024 * 1024 // 1 MB
 const MAX_DOC_CHARS = 5 * 1024 * 1024 // 5 MB
 const MAX_AUTH_FAILS_PER_MIN = 5
+const ASSET_CHUNK_BYTES = 512 * 1024 // 512 KB binary (~683 KB base64, safely under MAX_FRAME_BYTES)
+const MAX_ASSET_BYTES = 25 * 1024 * 1024 // 25 MB max PDF/figure asset
 
 /**
  * Host-side embedded WebSocket + Yjs CRDT server.
@@ -538,7 +540,7 @@ export class LiveSessionServer {
     const url = new URL(req.url, 'http://127.0.0.1')
     const pathname = url.pathname
 
-    // Serve Browser Guest landing page
+    // Serve Browser Guest landing page (public static shell only — zero user content over HTTP)
     if (pathname === '/' || pathname === '/index.html') {
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
@@ -546,60 +548,6 @@ export class LiveSessionServer {
         'X-Content-Type-Options': 'nosniff',
       })
       res.end(buildBrowserGuestHtml(this.opts.fileName))
-      return
-    }
-
-    // Serve Host's compiled PDF (read-only, requires per-session pdfToken sent over E2E WS)
-    if (pathname === '/session.pdf') {
-      const provided = url.searchParams.get('t') ?? ''
-      if (!provided || !safeTokenEqual(provided, this.pdfToken) || !this.opts.pdfPath) {
-        res.writeHead(403)
-        res.end('Forbidden')
-        return
-      }
-      try {
-        const pdfBytes = await fs.readFile(this.opts.pdfPath)
-        res.writeHead(200, {
-          'Content-Type': 'application/pdf',
-          'Cache-Control': 'no-store',
-          'X-Content-Type-Options': 'nosniff',
-        })
-        res.end(pdfBytes)
-      } catch {
-        res.writeHead(404)
-        res.end('PDF not built yet — ask the host to click Build PDF.')
-      }
-      return
-    }
-
-    // Serve read-only figure/document assets from the shared Folder (token-gated + realpath contained)
-    if (pathname === '/project-asset') {
-      const provided = url.searchParams.get('t') ?? ''
-      const rel = url.searchParams.get('path') ?? ''
-      if (!provided || !safeTokenEqual(provided, this.pdfToken) || !this.opts.folderRootDir) {
-        res.writeHead(403)
-        res.end('Forbidden')
-        return
-      }
-      const safeFull = await resolveSafeAssetPath(this.opts.folderRootDir, rel)
-      if (!safeFull) {
-        res.writeHead(404)
-        res.end('Asset not found')
-        return
-      }
-      try {
-        const data = await fs.readFile(safeFull)
-        const ext = path.extname(safeFull).toLowerCase()
-        res.writeHead(200, {
-          'Content-Type': STATIC_MIME[ext] ?? 'application/octet-stream',
-          'Cache-Control': 'no-store',
-          'X-Content-Type-Options': 'nosniff',
-        })
-        res.end(data)
-      } catch {
-        res.writeHead(404)
-        res.end('Asset not found')
-      }
       return
     }
 
@@ -956,7 +904,7 @@ export class LiveSessionServer {
               assignedAuthorId: peerRecord.info.authorId,
               assignedName: peerRecord.info.name,
               color: peerRecord.info.color,
-              pdfToken: this.opts.pdfPath || this.opts.folderRootDir ? this.pdfToken : undefined,
+              hasPdf: Boolean(this.opts.pdfPath),
               scope: this.scope,
               folderName: this.opts.folderName,
               entryFile: this.entryFile,
@@ -1110,6 +1058,16 @@ export class LiveSessionServer {
         return
       }
 
+      if (msg.type === 'fetch_asset' && typeof msg.requestId === 'string') {
+        void this.handleFetchAsset(
+          peer,
+          msg.requestId,
+          msg.kind === 'pdf' ? 'pdf' : 'figure',
+          typeof msg.path === 'string' ? msg.path : ''
+        )
+        return
+      }
+
       if (msg.type === 'ensure_review_setup') {
         const current = this.ytext.toString()
         const changes = reviewSetupChanges(current, {
@@ -1170,6 +1128,72 @@ export class LiveSessionServer {
         this.notifyPeersChanged()
       }
     })
+  }
+
+  private async handleFetchAsset(
+    peer: InternalPeer,
+    requestId: string,
+    kind: 'pdf' | 'figure',
+    relPath: string
+  ): Promise<void> {
+    let fullPath: string | null = null
+    if (kind === 'pdf') {
+      fullPath = this.opts.pdfPath ?? null
+    } else if (this.opts.folderRootDir) {
+      fullPath = await resolveSafeAssetPath(this.opts.folderRootDir, relPath)
+    }
+
+    if (!fullPath) {
+      this.sendEncrypted(peer, {
+        type: 'asset_error',
+        requestId,
+        error:
+          kind === 'pdf'
+            ? 'PDF is not configured for this session.'
+            : 'Asset not found or not allowed.',
+      })
+      return
+    }
+
+    let data: Buffer
+    try {
+      const stat = await fs.stat(fullPath)
+      if (!stat.isFile() || stat.size > MAX_ASSET_BYTES) {
+        this.sendEncrypted(peer, {
+          type: 'asset_error',
+          requestId,
+          error: 'Asset exceeds maximum allowed size (25 MB).',
+        })
+        return
+      }
+      data = await fs.readFile(fullPath)
+    } catch {
+      this.sendEncrypted(peer, {
+        type: 'asset_error',
+        requestId,
+        error:
+          kind === 'pdf'
+            ? 'PDF not built yet — ask the host to click Build PDF.'
+            : 'Asset not found.',
+      })
+      return
+    }
+
+    const ext = path.extname(fullPath).toLowerCase()
+    const mime = STATIC_MIME[ext] ?? (kind === 'pdf' ? 'application/pdf' : 'application/octet-stream')
+    const total = Math.max(1, Math.ceil(data.length / ASSET_CHUNK_BYTES))
+    for (let index = 0; index < total; index++) {
+      if (this.closed || peer.socket.readyState !== WebSocket.OPEN) return
+      const slice = data.subarray(index * ASSET_CHUNK_BYTES, (index + 1) * ASSET_CHUNK_BYTES)
+      this.sendEncrypted(peer, {
+        type: 'asset_chunk',
+        requestId,
+        mime,
+        index,
+        total,
+        data: slice.toString('base64'),
+      })
+    }
   }
 
   private sendEncrypted(peer: InternalPeer, payload: Record<string, unknown>): void {

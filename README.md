@@ -16,6 +16,7 @@
   <a href="https://github.com/kartik0trivedi/WriTeX/stargazers"><img src="https://img.shields.io/github/stars/kartik0trivedi/WriTeX" alt="GitHub Stars" /></a>
   <a href="https://github.com/kartik0trivedi/WriTeX/actions/workflows/ci.yml"><img src="https://github.com/kartik0trivedi/WriTeX/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://doi.org/10.5281/zenodo.25459793"><img src="https://img.shields.io/badge/DOI-10.5281%2Fzenodo.25459793-blue" alt="DOI" /></a>
+  <img src="https://img.shields.io/badge/telemetry-none-brightgreen" alt="Zero Telemetry" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License" /></a>
 </p>
 
@@ -88,7 +89,7 @@ codium --install-extension writex.writex
 Or install from the terminal:
 
 ```bash
-code --install-extension writex-0.5.2.vsix
+code --install-extension writex-0.5.3.vsix
 ```
 
 ## Quick Start
@@ -181,6 +182,9 @@ No. WriTeX edits your `.tex` file directly and losslessly, using standard LaTeX 
 
 **Does WriTeX work with LaTeX Workshop and Zotero?**  
 Yes. WriTeX triggers LaTeX Workshop for PDF compilation and preview, and connects to Zotero via Better BibTeX (`Cmd+Alt+C` / `Ctrl+Alt+C`) to insert citations and update your `.bib` file.
+
+**Does WriTeX collect any telemetry?**  
+No. WriTeX collects zero telemetry, analytics, or crash reports — your files never leave your machine unless you explicitly start a Live Session, and even then all manuscript content (text, comments, cursors, figures, and compiled PDFs) is end-to-end encrypted in transit with hybrid post-quantum encryption (`X25519 + ML-KEM-768 + AES-256-GCM`).
 
 **Can co-authors edit a document without installing VS Code or LaTeX?**  
 Yes. In a Live Session, co-authors can open your session link directly in Chrome, Safari, or Firefox, edit or comment in the visual editor, and view the Host's compiled PDF with zero installation.

@@ -138,7 +138,7 @@ describe('LiveSessionServer & LiveSessionClient (WebSocket + Yjs)', () => {
       expect(html).toContain('/assets/browserGuest.js')
 
       const pdfRes = await fetch(`http://127.0.0.1:${server.getPort()}/session.pdf`)
-      expect(pdfRes.status).toBe(403)
+      expect(pdfRes.status).toBe(404)
 
       // 1. Bad token is rejected with close code 4001
       const badCode = await new Promise<number>((resolve) => {
@@ -302,7 +302,10 @@ describe('LiveSessionServer & LiveSessionClient (WebSocket + Yjs)', () => {
       await fs.mkdir(path.join(tmp, 'figures'), { recursive: true })
       await fs.writeFile(path.join(tmp, 'main.tex'), '\\input{sections/intro}\n')
       await fs.writeFile(path.join(tmp, 'sections', 'intro.tex'), '\\section{Intro}\nHello.\n')
-      await fs.writeFile(path.join(tmp, 'figures', 'fig1.png'), Buffer.from([137, 80, 78, 71]))
+      const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+      const pdfBytes = Buffer.from('%PDF-1.4\n%fake-pdf\n', 'utf8')
+      await fs.writeFile(path.join(tmp, 'figures', 'fig1.png'), pngBytes)
+      await fs.writeFile(path.join(tmp, 'main.pdf'), pdfBytes)
 
       const scan = await scanLiveFolder(tmp, 'main.tex')
       const server = new LiveSessionServer({
@@ -311,6 +314,7 @@ describe('LiveSessionServer & LiveSessionClient (WebSocket + Yjs)', () => {
         folderRootDir: tmp,
         folderName: path.basename(tmp),
         entryRelPath: 'main.tex',
+        pdfPath: path.join(tmp, 'main.pdf'),
         additionalFiles: scan.editableFiles.slice(1),
         hostAuthor: { id: 'KT', name: 'Kartik Trivedi' },
         onApprovalRequest: async () => 'editor',
@@ -338,19 +342,25 @@ describe('LiveSessionServer & LiveSessionClient (WebSocket + Yjs)', () => {
         expect(server.getFileText('sections/intro.tex')).toContain('Hello from Folder mode!')
         expect(remoteChanges.some((c) => c.file === 'sections/intro.tex')).toBe(true)
 
-        // Token-gated figure asset works; path traversal & non-assets are blocked
-        const okAsset = await fetch(
-          `http://127.0.0.1:${server.getPort()}/project-asset?path=figures/fig1.png&t=${encodeURIComponent(server.pdfToken)}`
-        )
-        expect(okAsset.status).toBe(200)
-        const badAsset = await fetch(
-          `http://127.0.0.1:${server.getPort()}/project-asset?path=../secret.png&t=${encodeURIComponent(server.pdfToken)}`
-        )
-        expect(badAsset.status).toBe(404)
-        const noTok = await fetch(
+        // Zero user content over HTTP: old /project-asset & /session.pdf routes are gone (404)
+        const httpAsset = await fetch(
           `http://127.0.0.1:${server.getPort()}/project-asset?path=figures/fig1.png`
         )
-        expect(noTok.status).toBe(403)
+        expect(httpAsset.status).toBe(404)
+
+        // Figures and PDFs are delivered over the PQ-encrypted WebSocket channel
+        const fig = await guest.fetchAsset('figure', 'figures/fig1.png')
+        expect(fig.mime).toBe('image/png')
+        expect(fig.data.equals(pngBytes)).toBe(true)
+
+        const pdf = await guest.fetchAsset('pdf')
+        expect(pdf.mime).toBe('application/pdf')
+        expect(pdf.data.equals(pdfBytes)).toBe(true)
+
+        // Path traversal over PQ WebSocket is still blocked
+        await expect(guest.fetchAsset('figure', '../secret.png')).rejects.toThrow(
+          /not found|not allowed/i
+        )
 
         guest.disconnect()
       } finally {

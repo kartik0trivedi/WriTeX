@@ -2,6 +2,19 @@
 
 All notable changes to **WriTeX** are documented in this file.
 
+## [0.5.3] - 2026-12-20
+
+### Security
+- **100% PQ E2E encryption for PDFs and figures:** Removed the `/session.pdf` and `/project-asset` HTTP routes so zero user content ever touches plain HTTP. Compiled PDFs and shared Folder figures are now streamed in 512 KB chunks over the hybrid post-quantum `X25519 + ML-KEM-768 + AES-256-GCM` WebSocket and decrypted locally into `blob:` URLs.
+
+### Fixed
+- **Browser Guest encrypted frame ordering:** Serialized incoming WebSocket frames through a `recvChain` promise queue so multi-chunk PDF/figure transfers and rapid bursts never trigger false `recvSeq` out-of-order drops.
+- **Browser Guest reconnect & send reliability:** Reset `pqChannel`, `sendChain`, `ydoc`, pending asset promises, and `blob:` caches cleanly on disconnect/reconnect, and guarded `sendChain` against error poisoning.
+- **Client disconnect cleanup:** Rejected in-flight `fetchAsset` promises immediately when `LiveSessionClient` disconnects.
+
+### Docs
+- Added **Zero Telemetry** badge, privacy FAQ statement, and `no-telemetry` / `privacy` tags in `README.md`, `docs/live-collaboration.md`, and `package.json`.
+
 ## [0.5.2] - 2026-12-20
 
 ### Added
