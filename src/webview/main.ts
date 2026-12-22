@@ -8,12 +8,10 @@ import type {
   TextChange,
   WebviewToHostMessage,
 } from '../shared/messages'
-import {
-  latexAutocompleteExtension,
-  setWorkspaceCompletions,
-} from './latex/autocomplete'
+import { setWorkspaceCompletions } from './latex/autocomplete'
+import { getWebviewDialect } from './dialect/registry'
+import type { WebviewDialectAdapter } from './dialect/types'
 import { scanLayout } from '../shared/layout'
-import { isWrappable, scanReviewMarks } from '../shared/review'
 import { getReviewView, setMarkupViewEffect, type MarkupView } from './latex/reviewState'
 import { setIncludeOpener } from './latex/reviewWidgets'
 import {
@@ -28,12 +26,9 @@ import {
   removeRemoteCursorEffect,
   setRemoteCursorEffect,
 } from './latex/remoteCursors'
-import { getSuggestState, setSuggestEffect, suggestMode } from './latex/suggestMode'
+import { getSuggestState, setSuggestEffect } from './latex/suggestMode'
 import { getMarkerState, setMarkerStateEffect } from './latex/layoutMarkers'
-import { findPreamble, latex } from './latex/parser'
 import {
-  computeGrammarGaps,
-  latexVisualDecorations,
   setCompletionsVersionEffect,
   setStyleRulesEffect,
 } from './latex/widgetDecorations'
@@ -57,6 +52,7 @@ declare function acquireVsCodeApi(): VsCodeApi
 const vscode = acquireVsCodeApi()
 
 let editorView: EditorView | null = null
+let activeDialect: WebviewDialectAdapter = getWebviewDialect('latex')
 let outlineController: OutlineController | null = null
 let starterStrip: StarterStripController | null = null
 let statusFooter: StatusFooterController | null = null
@@ -102,9 +98,9 @@ function sendLayoutReport(): void {
     report: {
       revision: layoutRevision,
       scan: scanLayout(state.doc.toString()),
-      gaps: computeGrammarGaps(state),
+      gaps: activeDialect.computeGrammarGaps(state),
       cursor: state.selection.main.head,
-      review: scanReviewMarks(state.doc.toString()),
+      review: activeDialect.shared.scanReviewMarks(state.doc.toString()),
       suggesting: getSuggestState(state).on,
     },
   })
@@ -124,21 +120,15 @@ function setSuggesting(on: boolean): boolean {
 
 /** Adds a comment: highlights the selection with a note, or inserts a standalone \\comment. */
 function insertComment(view: EditorView): void {
-  const { from, to } = view.state.selection.main
-  const id = reviewAuthor.id
-  const selected = view.state.sliceDoc(from, to)
-  const wrap = from !== to && isWrappable(selected)
   const willUseRail = getReviewView(view.state).rail || canShowCommentRail(view.state)
-  const insert = wrap ? `\\highlight[id=${id}, comment={}]{${selected}}` : `\\comment[id=${id}]{}`
-  const at = wrap ? { from, to } : { from: from === to ? from : to }
-  // With the margin showing (or about to open for the first comment), type in its card
-  const cursor = willUseRail
-    ? at.from + insert.length
-    : at.from + (wrap ? `\\highlight[id=${id}, comment={`.length : `\\comment[id=${id}]{`.length)
-  if (willUseRail) editCommentAt(at.from)
+  const plan = activeDialect.planCommentInsert(view, reviewAuthor.id, willUseRail)
+  if (willUseRail) editCommentAt(plan.from)
   view.dispatch({
-    changes: { ...at, insert },
-    selection: { anchor: cursor },
+    changes:
+      plan.to !== undefined
+        ? { from: plan.from, to: plan.to, insert: plan.insert }
+        : { from: plan.from, insert: plan.insert },
+    selection: { anchor: plan.cursor },
     scrollIntoView: true,
     userEvent: 'input.writex.comment',
   })
@@ -209,7 +199,7 @@ async function handleImageFile(file: File, view: EditorView): Promise<void> {
   if (!result.relativePath) return
 
   const pos = view.state.selection.main.head
-  const snippet = `\\includegraphics[width=0.8\\textwidth]{${result.relativePath}}`
+  const snippet = activeDialect.shared.formatImageSnippet(result.relativePath)
   view.dispatch({
     changes: { from: pos, to: pos, insert: snippet },
     selection: { anchor: pos + snippet.length },
@@ -224,6 +214,7 @@ function mountEditor(
   const parent = document.getElementById('writex-editor')
   if (!parent) return
 
+  activeDialect = getWebviewDialect(settings.dialect)
   applySettings(settings)
 
   const docLen = initialText.length
@@ -234,13 +225,9 @@ function mountEditor(
       head: Math.max(0, Math.min(docLen, selection.head)),
     }
   } else {
-    // Place initial cursor at the start of the document body so the preamble starts
-    // neatly collapsed on first open instead of expanding at offset 0.
-    const preamble = findPreamble(initialText)
-    if (preamble && preamble.to < docLen) {
-      let bodyPos = preamble.to
-      while (bodyPos < docLen && /\s/.test(initialText[bodyPos])) bodyPos += 1
-      initialSelection = { anchor: bodyPos, head: bodyPos }
+    const startOffset = activeDialect.initialCursorOffset(initialText)
+    if (startOffset !== null) {
+      initialSelection = { anchor: startOffset, head: startOffset }
     }
   }
 
@@ -251,11 +238,11 @@ function mountEditor(
       history(),
       EditorView.lineWrapping,
       lineNumbersCompartment.of(settings.showLineNumbers ? lineNumbers() : []),
-      latex(),
-      latexVisualDecorations(),
+      activeDialect.languageExtension(),
+      activeDialect.decorationsExtension(),
       remoteCursorsExtension(),
-      latexAutocompleteExtension(),
-      suggestMode(),
+      activeDialect.autocompleteExtension(),
+      activeDialect.suggestModeExtension(),
       commentRail(),
       floatingToolbarExtension(),
       formattingKeymap,
