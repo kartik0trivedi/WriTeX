@@ -1,10 +1,13 @@
+import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import * as vscode from 'vscode'
-import type { HostToWebviewMessage, WebviewToHostMessage } from '../shared/messages'
+import { parseBibtex } from '../shared/latexIndex'
+import type { BibEntry, HostToWebviewMessage, LabelEntry, WebviewToHostMessage } from '../shared/messages'
 import { extractTypstLabels } from '../shared/typstIndex'
 import { BaseTextEditorProvider } from './baseTextProvider'
 import { TYP_VIEW_TYPE } from './editorToggle'
 import type { LiveSessionManager } from './liveSessionManager'
+import { collectStyleRulesForDocument } from './packageIntrospector'
 import { ResourceResolver } from './resourceResolver'
 import type { WritexSidebarProvider } from './sidebar'
 
@@ -35,12 +38,32 @@ export class TypEditorProvider extends BaseTextEditorProvider {
   ): Promise<void> {
     await super.resolveCustomTextEditor(document, panel)
 
+    const pushStyleRules = async () => {
+      const pack = await collectStyleRulesForDocument(document)
+      await panel.webview.postMessage({
+        type: 'styleRules',
+        pack,
+      } satisfies HostToWebviewMessage)
+    }
+
+    const saveDisposable = vscode.workspace.onDidSaveTextDocument((savedDoc) => {
+      const file = savedDoc.uri.fsPath.toLowerCase()
+      if (file.endsWith('.json')) {
+        void pushStyleRules()
+      }
+    })
+
     const sidebarRegistration = this.sidebar.registerPanel(panel, document)
     const liveRegistration = this.liveSessions.registerPanel(panel, document)
+    const grammarDisposable = this.sidebar.onDidChangeGrammar(() => {
+      void pushStyleRules()
+    })
 
     panel.onDidDispose(() => {
+      saveDisposable.dispose()
       sidebarRegistration.dispose()
       liveRegistration.dispose()
+      grammarDisposable.dispose()
     })
   }
 
@@ -70,11 +93,39 @@ export class TypEditorProvider extends BaseTextEditorProvider {
     const resolver = new ResourceResolver(document)
 
     if (message.type === 'requestCompletions') {
-      const labels = extractTypstLabels(document.getText(), path.basename(document.uri.fsPath))
+      const docDir = path.dirname(document.uri.fsPath)
+      const labels: LabelEntry[] = extractTypstLabels(
+        document.getText(),
+        path.basename(document.uri.fsPath)
+      )
+      const citations: BibEntry[] = []
+      try {
+        const entries = await fs.readdir(docDir, { withFileTypes: true })
+        for (const entry of entries) {
+          if (!entry.isFile()) continue
+          const full = path.join(docDir, entry.name)
+          if (full === document.uri.fsPath) continue
+          const lower = entry.name.toLowerCase()
+          if (lower.endsWith('.bib')) {
+            const raw = await fs.readFile(full, 'utf8')
+            citations.push(...parseBibtex(raw, entry.name))
+          } else if (lower.endsWith('.typ')) {
+            const raw = await fs.readFile(full, 'utf8')
+            labels.push(...extractTypstLabels(raw, entry.name))
+          }
+        }
+      } catch {
+        // Ignore directory read issues
+      }
+      const pack = await collectStyleRulesForDocument(document)
       await panel.webview.postMessage({
         type: 'completions',
-        citations: [],
+        citations,
         labels,
+      } satisfies HostToWebviewMessage)
+      await panel.webview.postMessage({
+        type: 'styleRules',
+        pack,
       } satisfies HostToWebviewMessage)
       return
     }

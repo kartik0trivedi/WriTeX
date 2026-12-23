@@ -369,7 +369,7 @@ export const styleRulePackField = StateField.define<StyleRulePack>({
   },
 })
 
-function getStyleRules(state: EditorState): StyleRulePack {
+export function getStyleRules(state: EditorState): StyleRulePack {
   return state.field(styleRulePackField, false) ?? createEmptyRulePack()
 }
 

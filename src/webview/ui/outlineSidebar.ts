@@ -1,4 +1,5 @@
 import type { EditorView } from '@codemirror/view'
+import type { DocumentDialect } from '../../shared/messages'
 import { extractTextMacros } from '../latex/macroExtractor'
 
 export interface OutlineItem {
@@ -19,7 +20,31 @@ const LEVEL_MAP: Record<string, number> = {
 /**
  * Extracts document section headings for the outline sidebar, skipping preamble & comments.
  */
-export function extractOutline(docText: string): OutlineItem[] {
+export function extractOutline(docText: string, dialect: DocumentDialect = 'latex'): OutlineItem[] {
+  if (dialect === 'typst') {
+    const items: OutlineItem[] = []
+    const lines = docText.split('\n')
+    let offset = 0
+    let inFence = false
+    for (const rawLine of lines) {
+      if (/^\s*```/.test(rawLine)) {
+        inFence = !inFence
+      } else if (!inFence) {
+        const clean = rawLine.replace(/\/\/.*$/, '')
+        const m = /^\s*(={1,4})\s+(.+?)(?:\s*<[A-Za-z0-9_.:-]+>)?\s*$/.exec(clean)
+        if (m) {
+          items.push({
+            level: m[1].length,
+            title: m[2].trim(),
+            from: offset,
+          })
+        }
+      }
+      offset += rawLine.length + 1
+    }
+    return items
+  }
+
   const beginDoc = /\\begin\{document\}/.exec(docText)
   const startOffset = beginDoc ? beginDoc.index + beginDoc[0].length : 0
   const body = docText.slice(startOffset)
@@ -66,7 +91,8 @@ export class OutlineController {
 
   constructor(
     private readonly container: HTMLElement,
-    private readonly view: EditorView
+    private readonly view: EditorView,
+    private readonly dialect: DocumentDialect = 'latex'
   ) {
     this.container.textContent = ''
     const header = document.createElement('div')
@@ -92,7 +118,7 @@ export class OutlineController {
   }
 
   refresh(): void {
-    this.items = extractOutline(this.view.state.doc.toString())
+    this.items = extractOutline(this.view.state.doc.toString(), this.dialect)
     this.listEl.textContent = ''
 
     if (this.items.length === 0) {

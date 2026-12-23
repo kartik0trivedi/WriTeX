@@ -1,6 +1,7 @@
 import type { SharedDialectAdapter } from './dialect'
 import type { TextChange } from './messages'
 import { extractTypstLabels, scanTypstSafety } from './typstIndex'
+import { scanTypstReviewMarks } from './typstReview'
 
 const ZEBRA_IMPORT_RE = /#import\s+"@preview\/zebra-mark:[^"]+"/
 
@@ -11,10 +12,7 @@ export const typstSharedDialect: SharedDialectAdapter = {
 
   extractLabels: extractTypstLabels,
 
-  scanReviewMarks() {
-    // Full @preview/zebra-mark review mark scanning is implemented in Phase 4
-    return []
-  },
+  scanReviewMarks: scanTypstReviewMarks,
 
   reviewSetupChanges(rootText: string): TextChange[] {
     if (ZEBRA_IMPORT_RE.test(rootText)) return []

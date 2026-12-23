@@ -1,9 +1,22 @@
 import { syntaxTree } from '@codemirror/language'
 import { type EditorState, type Extension, type Range, StateField } from '@codemirror/state'
 import { Decoration, type DecorationSet, EditorView, WidgetType } from '@codemirror/view'
+import { authorSlot, groupCommentThreads } from '../../shared/review'
+import type { CommandVisualRole } from '../../shared/styleRules'
+import { scanTypstReviewMarks } from '../../shared/typstReview'
+import {
+  commentRailField,
+  getReviewView,
+  markupViewField,
+  setCommentRailEffect,
+  setMarkupViewEffect,
+} from '../latex/reviewState'
+import { CommentAnchorWidget, IncludeWidget, ReviewNoteWidget } from '../latex/reviewWidgets'
+import { getStyleRules, setStyleRulesEffect, styleRulePackField } from '../latex/widgetDecorations'
 import { ImageWidget } from '../latex/widgets/imageWidget'
 import { MathWidget } from '../latex/widgets/mathWidget'
 import { typstMathToLatex } from './mathTranslator'
+import { TypstTableWidget } from './tableParser'
 
 class BulletWidget extends WidgetType {
   eq(): boolean {
@@ -53,11 +66,187 @@ function hideRange(from: number, to: number): Range<Decoration> {
   return Decoration.replace({}).range(from, to)
 }
 
+const REVIEW_FN_NAMES = new Set(['add', 'del', 'replace', 'hl', 'comment'])
+
+function roleToCssClass(role: CommandVisualRole): string | null {
+  switch (role) {
+    case 'heading1':
+      return 'wx-heading-1'
+    case 'heading2':
+      return 'wx-heading-2'
+    case 'heading3':
+      return 'wx-heading-3'
+    case 'heading4':
+      return 'wx-heading-4'
+    case 'bold':
+      return 'wx-bold'
+    case 'italic':
+      return 'wx-italic'
+    case 'code':
+      return 'wx-code'
+    case 'underline':
+      return 'wx-underline'
+    case 'cite':
+      return 'wx-cite-chip'
+    case 'ref':
+      return 'wx-ref-chip'
+    case 'label':
+      return 'wx-label-pill'
+    case 'abstract':
+    case 'header-box':
+      return 'wx-quote-inline'
+    default:
+      return null
+  }
+}
+
+function decorateTypstReviewMarks(state: EditorState, ranges: Range<Decoration>[]): void {
+  const docText = state.doc.toString()
+  if (!/#(?:add|del|replace|hl|comment)(?=[(\[])/.test(docText)) return
+
+  const review = getReviewView(state)
+  const marks = scanTypstReviewMarks(docText)
+  if (marks.length === 0) return
+
+  const threads = groupCommentThreads(docText, marks)
+  const commentReplies = new Set<number>()
+  for (const t of threads) {
+    for (const r of t.replies) commentReplies.add(r.from)
+  }
+
+  for (const mark of marks) {
+    const author = mark.author ?? ''
+    const slot = authorSlot(author)
+    const multiLine = docText.slice(mark.from, mark.to).includes('\n')
+    const inside = selectionTouches(state, mark.from, mark.to)
+    const active = review.rail && inside
+    const authorAttr = { 'data-author': author, title: `${author || 'Unknown'} · ${mark.kind}` }
+
+    if (mark.kind === 'comment') {
+      const text = mark.comment ?? ''
+      if ((inside && !review.rail) || multiLine) {
+        ranges.push(Decoration.mark({ class: 'wx-rv-raw' }).range(mark.from, mark.to))
+        continue
+      }
+      if (review.rail || review.markup === 'none') {
+        if (review.markup === 'none' || commentReplies.has(mark.from)) {
+          ranges.push(Decoration.replace({}).range(mark.from, mark.to))
+        } else {
+          ranges.push(
+            Decoration.replace({
+              widget: new CommentAnchorWidget(author, slot, mark.from, active),
+            }).range(mark.from, mark.to)
+          )
+        }
+      } else {
+        ranges.push(
+          Decoration.replace({ widget: new ReviewNoteWidget(author, text, mark.from) }).range(
+            mark.from,
+            mark.to
+          )
+        )
+      }
+      continue
+    }
+
+    const bodyContentFrom = mark.body.from + 1
+    const bodyContentTo = mark.body.to - 1
+    const oldContentFrom = mark.old ? mark.old.from + 1 : undefined
+    const oldContentTo = mark.old ? mark.old.to - 1 : undefined
+
+    const touchesSyntax =
+      mark.kind === 'replaced' && mark.old
+        ? selectionTouches(state, mark.from, oldContentFrom!) ||
+          selectionTouches(state, oldContentTo!, bodyContentFrom) ||
+          selectionTouches(state, bodyContentTo, mark.to)
+        : selectionTouches(state, mark.from, bodyContentFrom) ||
+          selectionTouches(state, bodyContentTo, mark.to)
+
+    const showMarks = review.markup === 'all'
+
+    if (mark.kind === 'highlight') {
+      if (review.markup !== 'none' && bodyContentFrom < bodyContentTo) {
+        const cls = `wx-rv-highlight wx-rv-a${slot}${active ? ' wx-rv-active' : ''}`
+        ranges.push(
+          Decoration.mark({ class: cls, attributes: authorAttr }).range(
+            bodyContentFrom,
+            bodyContentTo
+          )
+        )
+      }
+    } else if (mark.kind === 'deleted') {
+      if (showMarks && bodyContentFrom < bodyContentTo) {
+        ranges.push(
+          Decoration.mark({ class: 'wx-rv-deleted', attributes: authorAttr }).range(
+            bodyContentFrom,
+            bodyContentTo
+          )
+        )
+      }
+    } else if (showMarks && bodyContentFrom < bodyContentTo) {
+      ranges.push(
+        Decoration.mark({ class: 'wx-rv-added', attributes: authorAttr }).range(
+          bodyContentFrom,
+          bodyContentTo
+        )
+      )
+    }
+
+    if (mark.old && showMarks && oldContentFrom! < oldContentTo!) {
+      ranges.push(
+        Decoration.mark({ class: 'wx-rv-deleted', attributes: authorAttr }).range(
+          oldContentFrom!,
+          oldContentTo!
+        )
+      )
+    }
+
+    if (touchesSyntax) continue
+
+    if (!showMarks && mark.kind === 'deleted' && !multiLine && !inside) {
+      ranges.push(Decoration.replace({}).range(mark.from, mark.to))
+    } else if (
+      !showMarks &&
+      mark.old &&
+      !inside &&
+      !docText.slice(mark.from, bodyContentFrom).includes('\n')
+    ) {
+      ranges.push(Decoration.replace({}).range(mark.from, bodyContentFrom))
+      ranges.push(hideRange(bodyContentTo, mark.to))
+    } else if (mark.old) {
+      ranges.push(hideRange(mark.from, oldContentFrom!))
+      ranges.push(hideRange(oldContentTo!, bodyContentFrom))
+      ranges.push(hideRange(bodyContentTo, mark.to))
+    } else {
+      ranges.push(hideRange(mark.from, bodyContentFrom))
+      ranges.push(hideRange(bodyContentTo, mark.to))
+    }
+
+    if (review.markup === 'simple' && mark.kind !== 'highlight') {
+      ranges.push(
+        Decoration.line({ class: 'wx-rv-changebar' }).range(state.doc.lineAt(mark.from).from)
+      )
+    }
+
+    if (mark.kind === 'highlight' && mark.comment && !review.rail && review.markup !== 'none') {
+      ranges.push(
+        Decoration.widget({
+          widget: new ReviewNoteWidget(author, mark.comment, mark.from),
+          side: 1,
+        }).range(mark.to)
+      )
+    }
+  }
+}
+
 function buildTypstDecorations(state: EditorState): DecorationSet {
   const ranges: Range<Decoration>[] = []
   const doc = state.doc
   const tree = syntaxTree(state)
+  const styleRules = getStyleRules(state)
   let footnoteCount = 0
+
+  decorateTypstReviewMarks(state, ranges)
 
   tree.iterate({
     enter(node) {
@@ -206,6 +395,10 @@ function buildTypstDecorations(state: EditorState): DecorationSet {
         // Check preceding `#`
         const hashFrom = from > 0 && doc.sliceString(from - 1, from) === '#' ? from - 1 : from
 
+        if (REVIEW_FN_NAMES.has(fnName)) {
+          return
+        }
+
         if (fnName === 'underline' || fnName === 'smallcaps' || fnName === 'quote') {
           const contentBlock = node.node.getChild('Args')?.getChild('ContentBlock')
           if (contentBlock && contentBlock.to - contentBlock.from >= 2) {
@@ -286,6 +479,62 @@ function buildTypstDecorations(state: EditorState): DecorationSet {
             return false
           }
         }
+
+        if (fnName === 'table') {
+          if (!selectionTouches(state, hashFrom, to)) {
+            const isFullLine = doc.lineAt(hashFrom).from === hashFrom && doc.lineAt(to).to === to
+            ranges.push(
+              Decoration.replace({
+                widget: new TypstTableWidget(doc.sliceString(hashFrom, to), hashFrom, to),
+                block: isFullLine,
+              }).range(hashFrom, to)
+            )
+            return false
+          }
+        }
+
+        // Extensible JSON visual grammar rules (.writex/*.json with dialect: "typst")
+        const customRule =
+          styleRules.commands[`#${fnName}`] ?? styleRules.commands[fnName]
+        if (customRule) {
+          if (customRule.role === 'hide') {
+            if (!selectionTouches(state, hashFrom, to)) {
+              ranges.push(hideRange(hashFrom, to))
+            }
+            return false
+          }
+          const cssClass = roleToCssClass(customRule.role)
+          const contentBlock = node.node.getChild('Args')?.getChild('ContentBlock')
+          if (cssClass && contentBlock && contentBlock.to - contentBlock.from >= 2) {
+            const innerFrom = contentBlock.from + 1
+            const innerTo = contentBlock.to - 1
+            const touchEdge =
+              selectionTouches(state, hashFrom, innerFrom) ||
+              selectionTouches(state, innerTo, to)
+            if (!touchEdge) {
+              ranges.push(hideRange(hashFrom, innerFrom))
+              ranges.push(hideRange(innerTo, to))
+            }
+            if (innerFrom < innerTo) {
+              ranges.push(Decoration.mark({ class: cssClass }).range(innerFrom, innerTo))
+            }
+            return
+          }
+        }
+      }
+
+      if (name === 'ModuleInclude') {
+        const hashFrom = from > 0 && doc.sliceString(from - 1, from) === '#' ? from - 1 : from
+        const raw = doc.sliceString(hashFrom, to)
+        const incMatch = /include\s+"([^"\n]+)"/.exec(raw)
+        if (incMatch && !selectionTouches(state, hashFrom, to)) {
+          ranges.push(
+            Decoration.replace({
+              widget: new IncludeWidget('include', incMatch[1], hashFrom),
+            }).range(hashFrom, to)
+          )
+          return false
+        }
       }
     },
   })
@@ -298,7 +547,16 @@ const typstDecorationsField = StateField.define<DecorationSet>({
     return buildTypstDecorations(state)
   },
   update(prev, tr) {
-    if (tr.docChanged || tr.selection) {
+    if (
+      tr.docChanged ||
+      tr.selection ||
+      tr.effects.some(
+        (e) =>
+          e.is(setStyleRulesEffect) ||
+          e.is(setMarkupViewEffect) ||
+          e.is(setCommentRailEffect)
+      )
+    ) {
       return buildTypstDecorations(tr.state)
     }
     return prev
@@ -307,5 +565,5 @@ const typstDecorationsField = StateField.define<DecorationSet>({
 })
 
 export function typstVisualDecorations(): Extension {
-  return typstDecorationsField
+  return [styleRulePackField, markupViewField, commentRailField, typstDecorationsField]
 }

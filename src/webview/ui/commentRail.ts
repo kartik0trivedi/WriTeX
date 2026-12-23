@@ -20,10 +20,16 @@ import {
   unescapeCommentText,
 } from '../../shared/review'
 import {
+  editTypstCommentChange,
+  replyTypstChange,
+  scanTypstReviewMarks,
+} from '../../shared/typstReview'
+import {
   getReviewView,
   setCommentRailEffect,
   setMarkupViewEffect,
 } from '../latex/reviewState'
+import { getFormattingDialect } from './floatingToolbar'
 
 export interface RailHooks {
   author: () => { id: string; name: string }
@@ -73,13 +79,42 @@ function threadKey(threads: CommentThread[]): string {
     .join('#')
 }
 
+function scanDialectMarks(doc: string): ReviewMark[] {
+  return getFormattingDialect() === 'typst' ? scanTypstReviewMarks(doc) : scanReviewMarks(doc)
+}
+
+function hasCommentSyntax(doc: string): boolean {
+  return getFormattingDialect() === 'typst'
+    ? doc.includes('#comment') || doc.includes('#hl')
+    : doc.includes('\\comment') || doc.includes('\\highlight')
+}
+
+function formatDisplayComment(raw: string): string {
+  return getFormattingDialect() === 'typst' ? raw : unescapeCommentText(raw)
+}
+
+function removeDialectCommentAtPos(
+  doc: string,
+  pos: number,
+  direction: 'backward' | 'forward'
+): Array<{ from: number; to: number; insert: string }> | null {
+  if (getFormattingDialect() !== 'typst') {
+    return removeCommentAtPos(doc, pos, direction)
+  }
+  const marks = scanTypstReviewMarks(doc)
+  const target = marks.find(
+    (m) => m.kind === 'comment' && (direction === 'backward' ? m.to === pos : m.from === pos)
+  )
+  return target ? [{ from: target.from, to: target.to, insert: '' }] : null
+}
+
 const commentBackspaceKeymap = keymap.of([
   {
     key: 'Backspace',
     run(view) {
       const sel = view.state.selection.main
       if (!sel.empty) return false
-      const changes = removeCommentAtPos(view.state.doc.toString(), sel.head, 'backward')
+      const changes = removeDialectCommentAtPos(view.state.doc.toString(), sel.head, 'backward')
       if (!changes) return false
       view.dispatch({ changes, userEvent: 'delete.writex.comment' })
       return true
@@ -90,7 +125,7 @@ const commentBackspaceKeymap = keymap.of([
     run(view) {
       const sel = view.state.selection.main
       if (!sel.empty) return false
-      const changes = removeCommentAtPos(view.state.doc.toString(), sel.head, 'forward')
+      const changes = removeDialectCommentAtPos(view.state.doc.toString(), sel.head, 'forward')
       if (!changes) return false
       view.dispatch({ changes, userEvent: 'delete.writex.comment' })
       return true
@@ -156,8 +191,8 @@ export function commentRail(): Extension {
         const state = view.state
         const { markup, rail } = getReviewView(state)
         const doc = state.doc.toString()
-        const threads = doc.includes('\\comment') || doc.includes('\\highlight')
-          ? groupCommentThreads(doc, scanReviewMarks(doc))
+        const threads = hasCommentSyntax(doc)
+          ? groupCommentThreads(doc, scanDialectMarks(doc))
           : []
         const shellWidth = this.shell?.clientWidth ?? 0
         const want = markup !== 'none' && threads.length > 0 && shellWidth >= MIN_PAGE + RAIL_WIDTH + RAIL_GAP + 56
@@ -244,7 +279,7 @@ export function commentRail(): Extension {
 
       private currentThread(index: number): CommentThread | undefined {
         const doc = this.view.state.doc.toString()
-        return groupCommentThreads(doc, scanReviewMarks(doc))[index]
+        return groupCommentThreads(doc, scanDialectMarks(doc))[index]
       }
 
       private apply(changes: Array<{ from: number; to: number; insert: string }>, userEvent: string) {
@@ -325,7 +360,7 @@ export function commentRail(): Extension {
           card.append(row)
         })
 
-        const hasAnchorText = unescapeCommentText(thread.anchor.comment ?? '').trim().length > 0
+        const hasAnchorText = formatDisplayComment(thread.anchor.comment ?? '').trim().length > 0
         if (active && hasAnchorText) card.append(this.replyBox(index))
         return card
       }
@@ -349,7 +384,7 @@ export function commentRail(): Extension {
       private textBlock(mark: ReviewMark, threadIndex: number, markIndex: number): HTMLDivElement {
         const el = document.createElement('div')
         el.className = 'wx-card-text'
-        const original = unescapeCommentText(mark.comment ?? '')
+        const original = formatDisplayComment(mark.comment ?? '')
         el.textContent = original || '(empty comment)'
         if (!original) el.classList.add('empty')
         el.title = 'Click to edit'
@@ -391,7 +426,12 @@ export function commentRail(): Extension {
             this.renderedKey = ''
             return
           }
-          const change = target ? editCommentChange(this.view.state.doc.toString(), target, value) : null
+          const docText = this.view.state.doc.toString()
+          const change = target
+            ? getFormattingDialect() === 'typst'
+              ? editTypstCommentChange(docText, target, value)
+              : editCommentChange(docText, target, value)
+            : null
           if (change) this.apply([change], 'input.writex.comment')
           this.renderedKey = ''
         }
@@ -436,7 +476,11 @@ export function commentRail(): Extension {
             this.replyDrafts.delete(index)
             input.value = ''
             input.blur()
-            this.apply([replyChange(t, hooks.author().id, value)], 'input.writex.comment')
+            const change =
+              getFormattingDialect() === 'typst'
+                ? replyTypstChange(t, hooks.author().id, value)
+                : replyChange(t, hooks.author().id, value)
+            this.apply([change], 'input.writex.comment')
             hooks.ensureSetup()
           } else if (event.key === 'Escape') {
             input.blur()

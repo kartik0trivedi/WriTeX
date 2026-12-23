@@ -154,30 +154,36 @@ async function loadWorkspaceRuleOverrides(
 export async function collectGrammarForDocument(
   document: vscode.TextDocument
 ): Promise<{ pack: StyleRulePack; sources: GrammarSourceInfo[] }> {
+  const isTypst = document.uri.fsPath.toLowerCase().endsWith('.typ')
   const docText = document.getText()
   const docDir = path.dirname(document.uri.fsPath)
-  const { documentClass, packages } = extractUsedPackages(docText)
-
-  const targets: Array<{ name: string; file: string }> = []
-  if (documentClass) {
-    targets.push({ name: documentClass, file: `${documentClass}.cls` })
-  }
-  for (const pkg of packages) {
-    targets.push({ name: pkg, file: `${pkg}.sty` })
-  }
 
   const packagePacks: StyleRulePack[] = []
-  await Promise.all(
-    targets.map(async (target) => {
-      const resolved = await resolveTexFile(target.file, docDir)
-      if (!resolved) return
-      const pack = await loadAnalyzedPack(resolved, target.name)
-      if (pack) packagePacks.push(pack)
-    })
-  )
-  packagePacks.sort((a, b) => a.name.localeCompare(b.name))
+  if (!isTypst) {
+    const { documentClass, packages } = extractUsedPackages(docText)
+    const targets: Array<{ name: string; file: string }> = []
+    if (documentClass) {
+      targets.push({ name: documentClass, file: `${documentClass}.cls` })
+    }
+    for (const pkg of packages) {
+      targets.push({ name: pkg, file: `${pkg}.sty` })
+    }
 
-  const userPacks = await loadWorkspaceRuleOverrides(docDir)
+    await Promise.all(
+      targets.map(async (target) => {
+        const resolved = await resolveTexFile(target.file, docDir)
+        if (!resolved) return
+        const pack = await loadAnalyzedPack(resolved, target.name)
+        if (pack) packagePacks.push(pack)
+      })
+    )
+    packagePacks.sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  const allUserPacks = await loadWorkspaceRuleOverrides(docDir)
+  const userPacks = allUserPacks.filter(({ pack }) =>
+    isTypst ? pack.dialect === 'typst' : pack.dialect !== 'typst'
+  )
 
   const packagesEnabled = !disabledSources.has(PACKAGES_SOURCE_ID)
   const contributing = packagePacks.filter((p) => ruleCount(p) > 0)
@@ -185,20 +191,22 @@ export async function collectGrammarForDocument(
     {
       id: BUILTIN_SOURCE_ID,
       kind: 'builtin',
-      name: 'Built-in',
+      name: isTypst ? 'Built-in (Typst)' : 'Built-in',
       ruleCount: 0,
       enabled: true,
       detail: 'always on',
     },
-    {
+  ]
+  if (!isTypst) {
+    sources.push({
       id: PACKAGES_SOURCE_ID,
       kind: 'packages',
       name: 'From packages',
       ruleCount: contributing.reduce((n, p) => n + ruleCount(p), 0),
       enabled: packagesEnabled,
       detail: contributing.map((p) => p.name).join(', ') || 'none found',
-    },
-  ]
+    })
+  }
 
   const active: StyleRulePack[] = packagesEnabled ? [...packagePacks] : []
   for (const { pack, path: filePath } of userPacks) {

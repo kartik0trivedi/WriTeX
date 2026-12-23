@@ -33,7 +33,12 @@ import {
   setStyleRulesEffect,
 } from './latex/widgetDecorations'
 import { setImageResolver } from './latex/widgets/imageWidget'
-import { floatingToolbarExtension, formattingKeymap, setCommentAction } from './ui/floatingToolbar'
+import {
+  floatingToolbarExtension,
+  formattingKeymap,
+  setCommentAction,
+  setFormattingDialect,
+} from './ui/floatingToolbar'
 import { OutlineController } from './ui/outlineSidebar'
 import { StarterStripController } from './ui/starterStrip'
 import { StatusFooterController } from './ui/statusFooter'
@@ -215,6 +220,7 @@ function mountEditor(
   if (!parent) return
 
   activeDialect = getWebviewDialect(settings.dialect)
+  setFormattingDialect(activeDialect.id)
   applySettings(settings)
 
   const docLen = initialText.length
@@ -337,10 +343,10 @@ function mountEditor(
   void document.fonts?.ready.then(() => editorView?.requestMeasure())
 
   const outlineEl = document.getElementById('writex-outline')
-  outlineController = outlineEl ? new OutlineController(outlineEl, editorView) : null
+  outlineController = outlineEl ? new OutlineController(outlineEl, editorView, activeDialect.id) : null
 
   const starterEl = document.getElementById('writex-starter')
-  starterStrip = starterEl ? new StarterStripController(starterEl, editorView) : null
+  starterStrip = starterEl ? new StarterStripController(starterEl, editorView, activeDialect.id) : null
 
   const topbar = document.getElementById('writex-topbar')
   topToolbarHandle = topbar

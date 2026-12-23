@@ -1,6 +1,8 @@
 import type { EditorView } from '@codemirror/view'
 import type { LabelEntry } from '../../shared/messages'
+import { extractTypstLabels } from '../../shared/typstIndex'
 import { getWorkspaceLabels } from '../latex/autocomplete'
+import { getFormattingDialect } from './floatingToolbar'
 
 export interface AvailableLabel {
   key: string
@@ -41,26 +43,38 @@ export function collectAvailableLabels(
   const seen = new Set<string>()
   const out: AvailableLabel[] = []
 
-  const labelRe = /\\label\{([^}\n]+)\}/g
-  let match: RegExpExecArray | null
-  while ((match = labelRe.exec(docText)) !== null) {
-    const key = match[1].trim()
-    if (!key || seen.has(key)) continue
-    seen.add(key)
+  if (getFormattingDialect() === 'typst') {
+    for (const entry of extractTypstLabels(docText, 'current')) {
+      if (seen.has(entry.key)) continue
+      seen.add(entry.key)
+      out.push({
+        key: entry.key,
+        kind: inferLabelKind(entry.key, entry.context ?? ''),
+        context: entry.context ?? '',
+      })
+    }
+  } else {
+    const labelRe = /\\label\{([^}\n]+)\}/g
+    let match: RegExpExecArray | null
+    while ((match = labelRe.exec(docText)) !== null) {
+      const key = match[1].trim()
+      if (!key || seen.has(key)) continue
+      seen.add(key)
 
-    // Look up to 240 chars before \label{...} for a heading, caption, or environment
-    const before = docText.slice(Math.max(0, match.index - 240), match.index)
-    const headingMatch = /\\(?:chapter|section|subsection|subsubsection)\*?\{([^}\n]+)\}[^{]*$/.exec(before)
-    const captionMatch = /\\caption(?:\[[^\]]*\])?\{([^}\n]+)\}[^{]*$/.exec(before)
-    const envMatch = /\\begin\{(equation|align|gather|table|figure)\*?\}/.exec(before)
+      // Look up to 240 chars before \label{...} for a heading, caption, or environment
+      const before = docText.slice(Math.max(0, match.index - 240), match.index)
+      const headingMatch = /\\(?:chapter|section|subsection|subsubsection)\*?\{([^}\n]+)\}[^{]*$/.exec(before)
+      const captionMatch = /\\caption(?:\[[^\]]*\])?\{([^}\n]+)\}[^{]*$/.exec(before)
+      const envMatch = /\\begin\{(equation|align|gather|table|figure)\*?\}/.exec(before)
 
-    let context = ''
-    if (headingMatch) context = headingMatch[1].trim()
-    else if (captionMatch) context = captionMatch[1].trim()
-    else if (envMatch) context = envMatch[1]
+      let context = ''
+      if (headingMatch) context = headingMatch[1].trim()
+      else if (captionMatch) context = captionMatch[1].trim()
+      else if (envMatch) context = envMatch[1]
 
-    const kind = inferLabelKind(key, before)
-    out.push({ key, kind, context })
+      const kind = inferLabelKind(key, before)
+      out.push({ key, kind, context })
+    }
   }
 
   for (const entry of workspaceLabels) {
@@ -82,6 +96,9 @@ export function collectAvailableLabels(
  * Chooses `\eqref{key}` for equation labels and `\ref{key}` for everything else.
  */
 export function formatRefSnippet(label: Pick<AvailableLabel, 'key' | 'kind'>): string {
+  if (getFormattingDialect() === 'typst') {
+    return `@${label.key}`
+  }
   return label.kind === 'equation' ? `\\eqref{${label.key}}` : `\\ref{${label.key}}`
 }
 
@@ -146,10 +163,32 @@ export function suggestLabelKey(docText: string, from: number, to: number): stri
  * otherwise inserts at the cursor position.
  */
 export function insertLabelAtCursor(view: EditorView, rawKey: string): void {
-  const key = rawKey.trim().replace(/[{}]/g, '')
+  const key = rawKey.trim().replace(/[{}<>]/g, '')
   if (!key) return
   const { from, to } = view.state.selection.main
   const line = view.state.doc.lineAt(to)
+
+  if (getFormattingDialect() === 'typst') {
+    const isHeading = /^\s*={1,4}\s+/.test(line.text)
+    if (isHeading) {
+      const insert = ` <${key}>`
+      view.dispatch({
+        changes: { from: line.to, to: line.to, insert },
+        selection: { anchor: line.to + insert.length },
+        scrollIntoView: true,
+      })
+    } else {
+      const insert = `<${key}>`
+      view.dispatch({
+        changes: { from, to, insert },
+        selection: { anchor: from + insert.length },
+        scrollIntoView: true,
+      })
+    }
+    view.focus()
+    return
+  }
+
   const isAnchorLine = /\\(?:chapter|section|subsection|subsubsection|caption)\*?\{/.test(line.text)
 
   if (isAnchorLine) {
@@ -217,7 +256,8 @@ export function populateRefPickerMenu(
 
       const cmdHint = document.createElement('span')
       cmdHint.className = 'wx-float-menu-hint'
-      cmdHint.textContent = lbl.kind === 'equation' ? '\\eqref' : '\\ref'
+      cmdHint.textContent =
+        getFormattingDialect() === 'typst' ? '@' : lbl.kind === 'equation' ? '\\eqref' : '\\ref'
 
       item.append(left, cmdHint)
       item.addEventListener('mousedown', (event) => {

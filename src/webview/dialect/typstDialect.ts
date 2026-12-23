@@ -2,7 +2,9 @@ import { typst } from 'codemirror-typst'
 import type { EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { typstSharedDialect } from '../../shared/typstDialect'
+import { typstAutocompleteExtension } from '../typst/autocomplete'
 import { typstVisualDecorations } from '../typst/decorations'
+import { typstSuggestMode } from '../typst/suggestMode'
 import type { CommentInsertPlan, WebviewDialectAdapter } from './types'
 
 export const typstWebviewDialect: WebviewDialectAdapter = {
@@ -18,13 +20,11 @@ export const typstWebviewDialect: WebviewDialectAdapter = {
   },
 
   autocompleteExtension() {
-    // Phase 3 adds full @ref / @cite / #fn autocomplete for Typst
-    return []
+    return typstAutocompleteExtension()
   },
 
   suggestModeExtension() {
-    // Phase 4 wires @preview/zebra-mark Suggest mode for Typst
-    return []
+    return typstSuggestMode()
   },
 
   initialCursorOffset(): number | null {

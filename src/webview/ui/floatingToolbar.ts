@@ -1,6 +1,48 @@
 import type { EditorState, Extension } from '@codemirror/state'
 import { EditorView, ViewPlugin, type ViewUpdate, keymap } from '@codemirror/view'
+import type { DocumentDialect } from '../../shared/messages'
 import { populateRefPickerMenu } from './refPicker'
+
+let formattingDialect: DocumentDialect = 'latex'
+
+export function setFormattingDialect(dialect: DocumentDialect): void {
+  formattingDialect = dialect
+}
+
+export function getFormattingDialect(): DocumentDialect {
+  return formattingDialect
+}
+
+const TYPST_WRAPPER_MAP: Record<string, [string, string]> = {
+  '\\textbf{': ['*', '*'],
+  '\\textit{': ['_', '_'],
+  '\\emph{': ['_', '_'],
+  '\\underline{': ['#underline[', ']'],
+  '\\textsc{': ['#smallcaps[', ']'],
+  '\\texttt{': ['`', '`'],
+  '\\cite{': ['@', ''],
+}
+
+function resolveDialectWrapper(prefix: string, suffix: string): [string, string] {
+  if (formattingDialect === 'typst') {
+    const mapped = TYPST_WRAPPER_MAP[prefix]
+    if (mapped) return mapped
+  }
+  return [prefix, suffix]
+}
+
+function findMatchingBracket(text: string, openPos: number): number {
+  let depth = 1
+  for (let i = openPos + 1; i < text.length; i++) {
+    const ch = text[i]
+    if (ch === '[' && !isEscaped(text, i)) depth++
+    else if (ch === ']' && !isEscaped(text, i)) {
+      depth--
+      if (depth === 0) return i
+    }
+  }
+  return -1
+}
 
 export interface WrapperSpan {
   openFrom: number
@@ -68,34 +110,43 @@ export function findEnclosingWrapper(
   state: EditorState,
   rawFrom: number,
   rawTo: number,
-  prefix: string,
-  suffix: string
+  rawPrefix: string,
+  rawSuffix: string
 ): WrapperSpan | null {
+  const [prefix, suffix] = resolveDialectWrapper(rawPrefix, rawSuffix)
+  if (!suffix) return null
   const { from, to } = normalizeInlineRange(state, rawFrom, rawTo)
   const docLen = state.doc.length
 
-  // Case 1: Inline math ($...$)
-  if (prefix === '$' && suffix === '$') {
+  // Case 1: Symmetric single-character delimiter (`$...$`, `*...*`, `_..._`, `` `...` ``)
+  if (
+    prefix.length === 1 &&
+    suffix === prefix &&
+    (prefix === '$' || prefix === '*' || prefix === '_' || prefix === '`')
+  ) {
     const line = state.doc.lineAt(from)
     if (state.doc.lineAt(to).number !== line.number) return null
     const text = line.text
     const relFrom = from - line.from
     const relTo = to - line.from
 
-    // Find all unescaped single '$' positions on this line
-    const dollars: number[] = []
+    const positions: number[] = []
     for (let i = 0; i < text.length; i++) {
-      if (text[i] === '$' && !isEscaped(text, i)) {
-        if (text[i + 1] === '$') {
+      if (text[i] === prefix && !isEscaped(text, i)) {
+        if (prefix === '$' && text[i + 1] === '$') {
           i++ // skip $$
           continue
         }
-        dollars.push(i)
+        if (prefix === '`' && text.slice(i, i + 3) === '```') {
+          i += 2
+          continue
+        }
+        positions.push(i)
       }
     }
-    for (let i = 0; i + 1 < dollars.length; i += 2) {
-      const open = dollars[i]
-      const close = dollars[i + 1]
+    for (let i = 0; i + 1 < positions.length; i += 2) {
+      const open = positions[i]
+      const close = positions[i + 1]
       if (open <= relFrom && relTo <= close + 1) {
         return {
           openFrom: line.from + open,
@@ -106,6 +157,29 @@ export function findEnclosingWrapper(
       }
     }
     return null
+  }
+
+  // Case 1b: Typst bracketed function wrapper (`#underline[...]`, `#smallcaps[...]`)
+  if (prefix.startsWith('#') && prefix.endsWith('[') && suffix === ']') {
+    const docText = state.doc.toString()
+    let searchFrom = 0
+    let best: WrapperSpan | null = null
+    while (searchFrom < docLen) {
+      const idx = docText.indexOf(prefix, searchFrom)
+      if (idx === -1 || idx > from) break
+      const openBracket = idx + prefix.length - 1
+      const closeBracket = findMatchingBracket(docText, openBracket)
+      if (closeBracket !== -1 && idx <= from && to <= closeBracket + 1) {
+        best = {
+          openFrom: idx,
+          openTo: openBracket + 1,
+          closeFrom: closeBracket,
+          closeTo: closeBracket + 1,
+        }
+      }
+      searchFrom = idx + 1
+    }
+    return best
   }
 
   const aliases = commandAliasesForPrefix(prefix)
@@ -216,15 +290,16 @@ function isOnlyNestedWrappers(before: string, after: string): boolean {
  */
 export function computeWrapToggle(
   state: EditorState,
-  prefix: string,
-  suffix: string
+  rawPrefix: string,
+  rawSuffix: string
 ): {
   changes: Array<{ from: number; to: number; insert: string }>
   selection: { anchor: number; head: number }
 } {
+  const [prefix, suffix] = resolveDialectWrapper(rawPrefix, rawSuffix)
   const sel = state.selection.main
   const { from, to } = normalizeInlineRange(state, sel.from, sel.to)
-  const wrapper = findEnclosingWrapper(state, from, to, prefix, suffix)
+  const wrapper = findEnclosingWrapper(state, from, to, rawPrefix, rawSuffix)
 
   if (wrapper) {
     const openLen = wrapper.openTo - wrapper.openFrom
@@ -366,10 +441,21 @@ function findEnclosingEnv(
   return null
 }
 
+const TYPST_HEADING_RE = /^(\s*)(={1,3})\s+([\s\S]*)$/
+const TYPST_QUOTE_RE = /^(\s*)#quote\[([\s\S]*)\](\s*)$/
+
 /** Detects the active block style (`Body`, `H1`, `H2`, `H3`, `Quote`) at the primary selection. */
 export function detectBlockStyle(state: EditorState): BlockStyle {
   const { from } = state.selection.main
   const lineText = state.doc.lineAt(from).text
+  if (formattingDialect === 'typst') {
+    const hm = TYPST_HEADING_RE.exec(lineText)
+    if (hm) {
+      return hm[2].length === 1 ? 'section' : hm[2].length === 2 ? 'subsection' : 'subsubsection'
+    }
+    if (TYPST_QUOTE_RE.test(lineText)) return 'quote'
+    return 'body'
+  }
   const m = HEADING_RE.exec(lineText)
   if (m) {
     return m[2] as 'section' | 'subsection' | 'subsubsection'
@@ -382,6 +468,13 @@ export function detectBlockStyle(state: EditorState): BlockStyle {
 
 /** Detects whether the primary selection sits inside a list or quote environment. */
 export function detectListEnvironment(state: EditorState): 'itemize' | 'enumerate' | 'quote' | null {
+  if (formattingDialect === 'typst') {
+    const lineText = state.doc.lineAt(state.selection.main.from).text
+    if (/^\s*-\s+/.test(lineText)) return 'itemize'
+    if (/^\s*\+\s+/.test(lineText)) return 'enumerate'
+    if (TYPST_QUOTE_RE.test(lineText)) return 'quote'
+    return null
+  }
   const env = findEnclosingEnv(state, state.selection.main.from, ['itemize', 'enumerate', 'quote', 'quotation'])
   if (!env) return null
   if (env.name === 'quotation') return 'quote'
@@ -402,6 +495,37 @@ export function computeBlockStyleChange(
   const line = state.doc.lineAt(from)
   const currentStyle = detectBlockStyle(state)
   if (currentStyle === target) return null
+
+  if (formattingDialect === 'typst') {
+    const hm = TYPST_HEADING_RE.exec(line.text)
+    const qm = TYPST_QUOTE_RE.exec(line.text)
+    const indent = hm ? hm[1] : qm ? qm[1] : ''
+    const content = hm ? hm[3].trim() : qm ? qm[2].trim() : line.text.trim()
+    if (target === 'quote') {
+      const body = content || state.sliceDoc(from, to)
+      const inserted = `${indent}#quote[${body}]`
+      const start = line.from + indent.length + '#quote['.length
+      return {
+        changes: [{ from: line.from, to: line.to, insert: inserted }],
+        selection: { anchor: start, head: start + body.length },
+      }
+    }
+    if (target === 'body') {
+      const inserted = `${indent}${content}`
+      return {
+        changes: [{ from: line.from, to: line.to, insert: inserted }],
+        selection: { anchor: line.from + indent.length, head: line.from + inserted.length },
+      }
+    }
+    const eqs = target === 'section' ? '=' : target === 'subsection' ? '==' : '==='
+    const prefix = `${eqs} `
+    const inserted = `${indent}${prefix}${content}`
+    const start = line.from + indent.length + prefix.length
+    return {
+      changes: [{ from: line.from, to: line.to, insert: inserted }],
+      selection: { anchor: start, head: start + content.length },
+    }
+  }
 
   // If leaving a quote environment to body/heading, unwrap \begin{quote}...\end{quote} first if it's a single-line quote
   if (currentStyle === 'quote' && target !== 'quote') {
