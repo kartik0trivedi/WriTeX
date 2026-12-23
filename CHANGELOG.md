@@ -2,6 +2,21 @@
 
 All notable changes to **WriTeX** are documented in this file.
 
+## [0.6.0] - 2026-12-23
+
+### Added
+- **First-class Typst (`.typ`) visual editing:** Full multi-dialect support via `SharedDialectAdapter` and `WebviewDialectAdapter` powered by `codemirror-typst` — headings (`=`–`====`), inline formatting (`*bold*`, `_italic_`, `` `code` ``, `#underline[]`, `#smallcaps[]`), bullet & auto-numbered lists (`-`, `+`), `#quote[]`, `#footnote[]` badges, `#link()`, `#image()`, `#figure()` captions, `#bibliography()` dividers, `#include` chips, and a collapsible **Document Preamble** pill for leading `#import`/`#set`/`#show`/`#let` rules.
+- **Offline Typst math via KaTeX:** Lightweight `typstMathToLatex()` translator renders inline and display `$ ... $` equations offline using KaTeX.
+- **Editable Typst tables & autocomplete:** Click-to-edit `#table(...)` widget with `+ Row` and `Typst` raw toggle; `@label` / `@cite` autocomplete across `.typ` and `.bib` files (plus Zotero `@key` insertion) and `#` snippet completions; `#` cross-reference & label picker.
+- **Typst Page Setup, outline & starter templates:** `#set page/text/par/footnote` Page Setup menu, Typst heading outline, and 5 Typst starter templates.
+- **Tracked changes & Word-style margin comments for Typst (`@preview/zebra-mark:0.1.0`):** Suggest mode (`#add`, `#del`, `#replace`), anchored margin comments (`#comment(by: "...", on: [...])[...]`), threaded replies, and automatic 2-line `@preview/zebra-mark:0.1.0` preamble setup (requires Typst 0.15.0+).
+- **Extensible Typst JSON visual grammar:** Workspace `.writex/*.json` rule packs with `"dialect": "typst"` load and toggle in the WriTeX sidebar and style custom `#fn[…]` calls.
+- **Typst PDF build & P2P Live Collaboration:** Local `typst compile` CLI bridge with Tinymist fallback, error line jumping, pre-compile safety scanning, and full hybrid-PQ E2E P2P Live Sharing (single-file, Folder, VS Code Guest, and Browser Guest) for `.typ` files.
+
+### Fixed
+- **Margin comment rail focus & split-pane threshold:** Mapped `pendingEditAt` through document edits (so auto-inserting review setup at line 1 still focuses the new margin card) and lowered the margin rail width threshold (`MIN_PAGE = 340`) for split-pane layouts.
+- **Sidebar dialect labels & narrow-panel wrapping:** Made sidebar Grammar, Project, and Preamble labels dialect-aware and enabled graceful row wrapping on slim sidebar widths.
+
 ## [0.5.3] - 2026-12-20
 
 ### Security
