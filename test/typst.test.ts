@@ -1,8 +1,14 @@
 import { EditorState, Transaction } from '@codemirror/state'
 import { afterEach, describe, expect, it } from 'vitest'
 import { detectDialectFromPath, getSharedDialect } from '../src/shared/dialect'
+import { EDITABLE_LIVE_EXTS } from '../src/shared/liveFolder'
 import { groupCommentThreads } from '../src/shared/review'
-import { extractTypstIncludes, extractTypstLabels, scanTypstSafety } from '../src/shared/typstIndex'
+import {
+  extractTypstIncludes,
+  extractTypstLabels,
+  parseTypstBuildErrors,
+  scanTypstSafety,
+} from '../src/shared/typstIndex'
 import { applyTypstPageSetup, parseTypstPageSetup } from '../src/shared/typstPageSetup'
 import {
   acceptTypstMark,
@@ -337,5 +343,33 @@ describe('Typst @preview/zebra-mark review, Suggest mode & JSON grammar (Phase 4
       }),
     }).state
     expect(updated.doc.toString()).toContain('#callout[Important finding]')
+  })
+})
+
+describe('Typst PDF build errors & Live Collaboration support (Phase 5)', () => {
+  it('parses typst compile error messages with file, line, and column', () => {
+    const stderr = [
+      'error: unknown variable: alphaa',
+      '  ┌─ main.typ:14:9',
+      '  │',
+      '14 │ Let $alphaa = 1$.',
+      '  │      ^^^^^^',
+    ].join('\n')
+    const parsed = parseTypstBuildErrors(stderr)
+    expect(parsed).toEqual([
+      {
+        message: 'unknown variable: alphaa',
+        file: 'main.typ',
+        line: 14,
+        column: 9,
+      },
+    ])
+  })
+
+  it('includes .typ in the Folder Live Sharing editable extension allowlist', () => {
+    expect(EDITABLE_LIVE_EXTS.has('.typ')).toBe(true)
+    expect(EDITABLE_LIVE_EXTS.has('.tex')).toBe(true)
+    expect(EDITABLE_LIVE_EXTS.has('.bib')).toBe(true)
+    expect(EDITABLE_LIVE_EXTS.has('.py')).toBe(false)
   })
 })

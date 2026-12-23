@@ -93,3 +93,36 @@ export function scanTypstSafety(content: string): LatexSafetyIssue[] {
   }
   return issues
 }
+
+export interface TypstBuildError {
+  message: string
+  file?: string
+  line?: number
+  column?: number
+}
+
+/**
+ * Parses `typst compile` stderr output:
+ *   error: unknown variable: foo
+ *     ┌─ main.typ:12:5
+ */
+export function parseTypstBuildErrors(output: string): TypstBuildError[] {
+  const errors: TypstBuildError[] = []
+  const lines = output.split(/\r?\n/)
+  for (let i = 0; i < lines.length; i++) {
+    const errMatch = /^error:\s*(.+)$/.exec(lines[i].trim())
+    if (!errMatch) continue
+    const entry: TypstBuildError = { message: errMatch[1].trim() }
+    for (let j = i + 1; j < Math.min(lines.length, i + 4); j++) {
+      const locMatch = /┌─\s*([^:\n]+):(\d+):(\d+)/.exec(lines[j])
+      if (locMatch) {
+        entry.file = locMatch[1].trim()
+        entry.line = Number.parseInt(locMatch[2], 10)
+        entry.column = Number.parseInt(locMatch[3], 10)
+        break
+      }
+    }
+    errors.push(entry)
+  }
+  return errors
+}

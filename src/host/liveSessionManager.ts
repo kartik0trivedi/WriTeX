@@ -7,6 +7,7 @@ import {
   parseCollaboratorsJson,
   serializeCollaboratorsJson,
 } from '../shared/collaborators'
+import { detectDialectFromPath } from '../shared/dialect'
 import { extractLabels, parseBibtex } from '../shared/latexIndex'
 import { scanLiveFolder, toPosixRelPath } from '../shared/liveFolder'
 import type {
@@ -18,6 +19,7 @@ import type {
 } from '../shared/messages'
 import { parseChangesAuthors } from '../shared/review'
 import { denormalizeLineEndings, normalizeToLf } from '../shared/textDiff'
+import { extractTypstLabels } from '../shared/typstIndex'
 import { buildEditorWebviewHtml, gitUserEmail, readWritexSettings, reviewAuthor } from './baseTextProvider'
 import { LiveSessionClient } from './liveSessionClient'
 import { LiveSessionServer, getLanIpv4, getTailscaleIpv4 } from './liveSessionServer'
@@ -97,8 +99,11 @@ export class LiveSessionManager implements vscode.Disposable {
     if (this.hostServer && this.hostFolderDir) {
       if (!this.hostServer.getSharedFiles().includes(relPath)) return
       const targetUri = vscode.Uri.file(path.join(this.hostFolderDir, relPath))
-      if (relPath.toLowerCase().endsWith('.tex')) {
+      const lower = relPath.toLowerCase()
+      if (lower.endsWith('.tex')) {
         await vscode.commands.executeCommand('vscode.openWith', targetUri, 'writex.visualEditor')
+      } else if (lower.endsWith('.typ')) {
+        await vscode.commands.executeCommand('vscode.openWith', targetUri, 'writex.typEditor')
       } else {
         await vscode.window.showTextDocument(targetUri)
       }
@@ -115,6 +120,7 @@ export class LiveSessionManager implements vscode.Disposable {
       this.guestPanel.title = `WriTeX Live: ${relPath}`
       this.guestPanelBridge?.updateGuestPanelFile(this.guestPanel, relPath)
       const settings = readWritexSettings()
+      settings.dialect = detectDialectFromPath(relPath)
       settings.reviewAuthor = { id: info.assignedAuthorId, name: info.assignedName }
       settings.capabilities = {
         zotero: false,
@@ -234,6 +240,17 @@ export class LiveSessionManager implements vscode.Disposable {
       .map((f) => ({ name: f, content: this.hostServer!.getFileText(f) }))
   }
 
+  /** Returns all shared Typst source files for pre-compile safety scanning when hosting. */
+  getHostedTypstFilesForSafetyScan(
+    uri: vscode.Uri
+  ): Array<{ name: string; content: string }> | null {
+    if (!this.hostServer || this.relPathForHostUri(uri) === null) return null
+    return this.hostServer
+      .getSharedFiles()
+      .filter((f) => f.toLowerCase().endsWith('.typ'))
+      .map((f) => ({ name: f, content: this.hostServer!.getFileText(f) }))
+  }
+
   private currentJoinCode(): string {
     if (!this.hostServer) return ''
     if (this.hostTunnel) {
@@ -331,7 +348,7 @@ export class LiveSessionManager implements vscode.Disposable {
       if (entry.panel.active) return entry
     }
     const activeEditor = vscode.window.activeTextEditor
-    if (activeEditor && activeEditor.document.uri.fsPath.toLowerCase().endsWith('.tex')) {
+    if (activeEditor && /\.(?:tex|typ)$/i.test(activeEditor.document.uri.fsPath)) {
       const panel = this.panelsByUri.get(activeEditor.document.uri.toString())?.panel ?? null
       return { document: activeEditor.document, panel }
     }
@@ -374,7 +391,7 @@ export class LiveSessionManager implements vscode.Disposable {
       : this.resolveActiveTexDocument()
 
     if (!target) {
-      void vscode.window.showWarningMessage('Open a .tex file first to start a WriTeX Live Session.')
+      void vscode.window.showWarningMessage('Open a .tex or .typ file first to start a WriTeX Live Session.')
       return
     }
 
@@ -387,12 +404,12 @@ export class LiveSessionManager implements vscode.Disposable {
       [
         {
           label: `$(file) This file (${entryFile})`,
-          description: 'Share only this single .tex file',
+          description: 'Share only this single file',
           scope: 'file' as const,
         },
         {
           label: `$(folder) Folder (${folderName}/)`,
-          description: 'Share all .tex, .bib, .sty/.cls, and figure files in this folder',
+          description: 'Share all .tex, .typ, .bib, .sty/.cls, and figure files in this folder',
           scope: 'folder' as const,
         },
       ],
@@ -819,6 +836,7 @@ export class LiveSessionManager implements vscode.Disposable {
         this.guestPanelBridge?.observeGuestMessage(panel, msg)
         if (msg.type === 'ready') {
           const settings = readWritexSettings()
+          settings.dialect = detectDialectFromPath(this.guestActiveFile || admitted.entryFile)
           settings.reviewAuthor = { id: admitted.assignedAuthorId, name: admitted.assignedName }
           settings.capabilities = {
             zotero: false,
@@ -856,8 +874,10 @@ export class LiveSessionManager implements vscode.Disposable {
           const labels: LabelEntry[] = []
           for (const f of admitted.files) {
             const text = this.guestClient?.getFileText(f) ?? ''
-            if (f.toLowerCase().endsWith('.bib')) citations.push(...parseBibtex(text, f))
-            else if (f.toLowerCase().endsWith('.tex')) labels.push(...extractLabels(text, f))
+            const lower = f.toLowerCase()
+            if (lower.endsWith('.bib')) citations.push(...parseBibtex(text, f))
+            else if (lower.endsWith('.tex')) labels.push(...extractLabels(text, f))
+            else if (lower.endsWith('.typ')) labels.push(...extractTypstLabels(text, f))
           }
           void panel.webview.postMessage({
             type: 'completions',
@@ -898,7 +918,11 @@ export class LiveSessionManager implements vscode.Disposable {
         }
 
         if (msg.type === 'openInclude') {
-          const targetRel = msg.target.endsWith('.tex') ? msg.target : `${msg.target}.tex`
+          const isTyp = this.guestActiveFile.toLowerCase().endsWith('.typ')
+          const defaultExt = isTyp ? '.typ' : '.tex'
+          const targetRel = /\.(?:tex|typ)$/i.test(msg.target)
+            ? msg.target
+            : `${msg.target}${defaultExt}`
           const normalized = targetRel.replace(/^\.\//, '')
           if (admitted.files.includes(normalized)) {
             void this.switchLiveFile(normalized)
