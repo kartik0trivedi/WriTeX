@@ -2,17 +2,12 @@ import type { TextChange } from './messages'
 import type { CommentThread, ReviewKind, ReviewMark } from './review'
 
 /**
- * Self-contained, offline Typst review helpers using the exact `@preview/zebra-mark`
- * call signatures (`#add`, `#del`, `#replace`, `#hl`, `#comment`). Works on Typst 0.12–0.15+
- * with zero network downloads; skipped if the document already imports `@preview/zebra-mark`
- * or defines `#let comment(`.
+ * Official `@preview/zebra-mark:0.1.0` preamble for Typst tracked changes and margin comments
+ * (requires Typst 0.15.0+).
  */
 export const TYPST_REVIEW_PREAMBLE = [
-  '#let add(by: "", body) = text(fill: rgb("#1a7f37"), underline(body))',
-  '#let del(by: "", body) = text(fill: rgb("#cf222e"), strike(body))',
-  '#let replace(by: "", old, new) = { del(by: by, old); [ ]; add(by: by, new) }',
-  '#let hl(by: "", body) = highlight(fill: rgb("#fff8c5"), body)',
-  '#let comment(by: "", on: none, body) = if on != none { highlight(fill: rgb("#dafbe1"), on) }',
+  '#import "@preview/zebra-mark:0.1.0": *',
+  '#show: zebra-init.with(mode: sys.inputs.at("mode", default: "draft"))',
   '',
 ].join('\n')
 
