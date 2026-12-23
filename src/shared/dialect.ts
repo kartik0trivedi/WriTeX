@@ -7,6 +7,7 @@ import {
   reviewSetupChanges,
   scanReviewMarks,
 } from './review'
+import { typstSharedDialect } from './typstDialect'
 
 /**
  * Pure, environment-agnostic dialect interface shared by Extension Host,
@@ -62,6 +63,7 @@ export const latexSharedDialect: SharedDialectAdapter = {
 
 const sharedDialects = new Map<DocumentDialect, SharedDialectAdapter>([
   ['latex', latexSharedDialect],
+  ['typst', typstSharedDialect],
 ])
 
 export function registerSharedDialect(adapter: SharedDialectAdapter): void {

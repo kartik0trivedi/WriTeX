@@ -3,6 +3,11 @@ import type { SelectionRange } from '../shared/messages'
 import { hostOffsetToLfOffset, lfOffsetToHostOffset } from '../shared/textDiff'
 
 export const TEX_VIEW_TYPE = 'writex.texEditor'
+export const TYP_VIEW_TYPE = 'writex.typEditor'
+
+export function viewTypeForUri(uri: vscode.Uri): string {
+  return uri.fsPath.toLowerCase().endsWith('.typ') ? TYP_VIEW_TYPE : TEX_VIEW_TYPE
+}
 
 const selectionStore = new Map<string, SelectionRange>()
 
@@ -19,7 +24,10 @@ function getActiveTexUri(): { uri: vscode.Uri; isVisual: boolean } | undefined {
   if (!activeTab) return undefined
 
   if (activeTab.input instanceof vscode.TabInputCustom) {
-    if (activeTab.input.viewType === TEX_VIEW_TYPE) {
+    if (
+      activeTab.input.viewType === TEX_VIEW_TYPE ||
+      activeTab.input.viewType === TYP_VIEW_TYPE
+    ) {
       return { uri: activeTab.input.uri, isVisual: true }
     }
   }
@@ -49,7 +57,7 @@ export async function openVisualEditor(uri?: vscode.Uri): Promise<void> {
     setStoredSelection(target, { anchor, head })
   }
 
-  await vscode.commands.executeCommand('vscode.openWith', target, TEX_VIEW_TYPE)
+  await vscode.commands.executeCommand('vscode.openWith', target, viewTypeForUri(target))
 }
 
 export async function openSourceEditor(uri?: vscode.Uri): Promise<void> {
