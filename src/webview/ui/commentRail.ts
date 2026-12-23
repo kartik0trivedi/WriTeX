@@ -51,7 +51,7 @@ export function setRailHooks(next: RailHooks): void {
 
 const RAIL_WIDTH = 260
 const RAIL_GAP = 28
-const MIN_PAGE = 520
+const MIN_PAGE = 340
 const CARD_GAP = 8
 
 /** True when the viewport is wide enough (and markup is visible) for the margin comment rail. */
