@@ -3,6 +3,7 @@ import {
   acceptMark,
   deleteReplyChange,
   initialsOf,
+  isHighlightable,
   isWrappable,
   parseChangesAuthors,
   parseKeyVals,
@@ -59,8 +60,32 @@ describe('review marks', () => {
     const root = '\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}'
     const changes = reviewSetupChanges(root, { id: 'KT', name: 'Kartik Trivedi' })
     const out = apply(root, changes[0])
-    expect(out).toContain('\\usepackage{changes}\n\\definechangesauthor[name={Kartik Trivedi}]{KT}\n\\begin{document}')
+    expect(out).toContain('\\usepackage{changes}\n\\sethighlightmarkup{\\textcolor{authorcolor}{#1}}\n\\definechangesauthor[name={Kartik Trivedi}]{KT}\n\\begin{document}')
     expect(reviewSetupChanges(out, { id: 'KT', name: 'Kartik Trivedi' })).toEqual([])
+  })
+
+  it('sets up review next to packages that already define \\comment', () => {
+    const setup = (pkg: string) => {
+      const root = `\\documentclass{article}\n\\usepackage{${pkg}}\n\\begin{document}\nHi\n\\end{document}`
+      return apply(root, reviewSetupChanges(root, { id: 'KT', name: 'K 50% #1' })[0])
+    }
+    for (const pkg of ['verbatim', 'comment', 'amsmath,verbatim']) {
+      const out = setup(pkg)
+      expect(out.indexOf('\\let\\comment\\undefined')).toBeGreaterThan(-1)
+      expect(out.indexOf('\\let\\comment\\undefined')).toBeLessThan(out.indexOf('\\usepackage{changes}'))
+      expect(scanReviewMarks(out)).toEqual([])
+    }
+    expect(setup('amsmath')).not.toContain('wxcomment')
+    expect(setup('amsmath')).toContain('[name={K 50 1}]')
+  })
+
+  it('only highlights text that is valid inside a command argument', () => {
+    for (const ok of ['a $x$ b', 'R\\&D 50\\% \\$5', '\\citep{a} and \\textit{b}', 'a \\[x\\] b', '\\itemsep']) {
+      expect(isHighlightable(ok)).toBe(true)
+    }
+    for (const bad of ['a $x', 'a & b', 'a \\\\ b', '\\section{x}', '\\subsubsection*{x}', '\\item x', '\\verb|a|', '50% x']) {
+      expect(isHighlightable(bad)).toBe(false)
+    }
   })
 
   it('only wraps text that stays valid LaTeX', () => {
@@ -113,6 +138,34 @@ describe('comment threads', () => {
   it('escapes and unescapes typed text', () => {
     expect(escapeCommentText('a {b} & c\\d')).toBe('a \\{b\\} \\& c\\textbackslash{}d')
     expect(unescapeCommentText(escapeCommentText('50% {x} & y\\z'))).toBe('50% {x} & y\\z')
+  })
+
+  it('escapes every TeX special so comments cannot break the build', () => {
+    expect(escapeCommentText('table3_study1 $5 x^2 a~b #1')).toBe(
+      'table3\\_study1 \\$5 x\\textasciicircum{}2 a\\textasciitilde{}b \\#1'
+    )
+    for (const typed of ['a_b $p < .05$ x^2 ~ 50% {x} & #1', '\\cite{a_b}', '\\% \\_ \\\\', '\\textbackslash{}']) {
+      expect(unescapeCommentText(escapeCommentText(typed))).toBe(typed)
+    }
+  })
+
+  it('threads replies across Windows line endings', () => {
+    const crlf = '\\highlight[id=AB, comment={q}]{a}\r\n\\comment[id=KT]{r}'
+    expect(groupCommentThreads(crlf, scanReviewMarks(crlf))).toHaveLength(1)
+  })
+
+  it('keeps replies and × on the right thread when highlights are nested', () => {
+    const inner = String.raw`\highlight[id=EL, comment={inner}]{two}\comment[id=KT]{inner reply}`
+    const nested = String.raw`\highlight[id=KT, comment={outer}]{one ${inner} three}\comment[id=EL]{outer reply}\comment[id=KT]{again}`
+    const found = groupCommentThreads(nested, scanReviewMarks(nested))
+    expect(found.map((t) => [t.anchor.comment, t.replies.map((r) => r.comment)])).toEqual([
+      ['outer', ['outer reply', 'again']],
+      ['inner', ['inner reply']],
+    ])
+    expect(apply(nested, resolveThreadChanges(found[0]))).toBe(`one ${inner} three`)
+    expect(apply(nested, removeCommentAtPos(nested, nested.indexOf(inner), 'at')!)).toBe(
+      nested.replace(inner, 'two')
+    )
   })
 
   it('removes a single reply or deletes an adjacent comment cleanly on Backspace/Delete', () => {

@@ -220,6 +220,25 @@ export function initialsOf(name: string): string {
 }
 
 /**
+ * The default `\highlight` markup is a `\colorbox`, which cannot break across lines and
+ * runs off the page; author-coloured text wraps normally.
+ */
+const WRAPPING_HIGHLIGHT = '\\sethighlightmarkup{\\textcolor{authorcolor}{#1}}'
+
+/**
+ * `verbatim` and `comment` define a `comment` environment, and `changes` refuses to load when
+ * `\comment` exists. These lines free the name while `changes` loads, then make `\comment` a
+ * review note everywhere except in `\begin{comment}`.
+ */
+const COMMENT_CLASH_RE = /\\usepackage\s*(?:\[[^\]]*\])?\s*\{[^}]*\b(?:verbatim|comment|moreverb)\b[^}]*\}/
+const FREE_COMMENT_NAME = '\\makeatletter\\let\\wxcommentenv\\comment\\let\\comment\\undefined\\makeatother'
+const SHARE_COMMENT_NAME = [
+  '\\makeatletter\\let\\wxcommentnote\\comment\\def\\wxcommentname{comment}',
+  '\\protected\\def\\wxcomment{\\ifx\\@currenvir\\wxcommentname\\expandafter\\wxcommentenv\\else\\expandafter\\wxcommentnote\\fi}',
+  '\\let\\comment\\wxcomment\\makeatother',
+]
+
+/**
  * Edits that make a root document ready for review marks: `\usepackage{changes}`
  * and `\definechangesauthor` for the author, inserted before `\begin{document}`.
  */
@@ -229,9 +248,15 @@ export function reviewSetupChanges(rootText: string, author: { id: string; name:
   if (!begin) return []
   const lineStart = rootText.lastIndexOf('\n', begin.index - 1) + 1
   const lines: string[] = []
-  if (!usesChangesPackage(rootText)) lines.push('\\usepackage{changes}')
+  if (!usesChangesPackage(rootText)) {
+    const clash = COMMENT_CLASH_RE.test(masked)
+    if (clash) lines.push(FREE_COMMENT_NAME)
+    lines.push('\\usepackage{changes}')
+    if (clash) lines.push(...SHARE_COMMENT_NAME)
+    lines.push(WRAPPING_HIGHLIGHT)
+  }
   if (!parseChangesAuthors(rootText).some((a) => a.id === author.id)) {
-    const safeName = author.name.replace(/[{}\\]/g, '')
+    const safeName = author.name.replace(/[{}\\%#&_$^~]/g, ' ').replace(/\s+/g, ' ').trim()
     lines.push(`\\definechangesauthor[name={${safeName}}]{${author.id}}`)
   }
   if (lines.length === 0) return []
@@ -260,6 +285,18 @@ export function isWrappable(text: string): boolean {
   return depth === 0
 }
 
+/**
+ * Text that can go inside `\highlight{…}`: wrappable, and without half a formula, table cell
+ * breaks, headings, list items or `\verb`, which fail inside a command argument.
+ */
+export function isHighlightable(text: string): boolean {
+  if (!isWrappable(text)) return false
+  if (/\\(?:part|chapter|(?:sub){0,2}section|(?:sub)?paragraph|item|verb|par)(?![a-zA-Z])/.test(text)) return false
+  const bare = text.replace(/\\\\/g, '\n&').replace(/\\./g, '')
+  if (bare.includes('&')) return false
+  return (bare.match(/\$/g)?.length ?? 0) % 2 === 0
+}
+
 export function optionPrefix(author: string): string {
   return author ? `[id=${author}]` : ''
 }
@@ -281,16 +318,27 @@ const isNote = (m: ReviewMark) => m.kind === 'comment' || (m.kind === 'highlight
 /**
  * Groups comments into threads. A `\comment` that follows another comment (or a
  * commented `\highlight`) with only spaces or a single line break in between is a reply.
+ * Threads can be nested: a reply after an outer highlight belongs to that highlight, not
+ * to the comments inside it.
  */
 export function groupCommentThreads(text: string, marks: ReviewMark[]): CommentThread[] {
   const notes = marks.filter(isNote).sort((a, b) => a.from - b.from)
   const threads: CommentThread[] = []
   for (const mark of notes) {
-    const last = threads[threads.length - 1]
-    const gap = last ? text.slice(last.to, mark.from) : ''
-    if (last && mark.kind === 'comment' && mark.from >= last.to && /^[ \t]*\n?[ \t]*$/.test(gap)) {
-      last.replies.push(mark)
-      last.to = mark.to
+    let gapStart = mark.from
+    while (gapStart > 0 && /\s/.test(text[gapStart - 1])) gapStart -= 1
+    const parent =
+      mark.kind === 'comment'
+        ? threads.find(
+            (t) =>
+              t.to >= gapStart &&
+              t.to <= mark.from &&
+              /^[ \t]*(?:\r?\n)?[ \t]*$/.test(text.slice(t.to, mark.from))
+          )
+        : undefined
+    if (parent) {
+      parent.replies.push(mark)
+      parent.to = mark.to
       continue
     }
     threads.push({ anchor: mark, replies: [], from: mark.from, to: mark.to })
@@ -331,19 +379,29 @@ export function commentTextRange(
   return { from: optStart + i, to: optStart + stop, braced: false }
 }
 
-/** Makes typed comment text safe inside `{…}`: escapes %, #, & and braces. */
+const COMMENT_ESCAPES: Record<string, string> = {
+  '\\': '\\textbackslash{}',
+  '^': '\\textasciicircum{}',
+  '~': '\\textasciitilde{}',
+}
+const COMMENT_UNESCAPES: Record<string, string> = Object.fromEntries(
+  Object.entries(COMMENT_ESCAPES).map(([char, command]) => [command, char])
+)
+
+/** Makes typed comment text safe inside `{…}`: comments are plain notes, so every TeX special is escaped. */
 export function escapeCommentText(value: string): string {
   return value
     .replace(/\r?\n+/g, ' ')
-    .replace(/\\/g, '\\textbackslash{}')
-    .replace(/([%#&{}])/g, '\\$1')
-    .replace(/\\textbackslash\\\{\\\}/g, '\\textbackslash{}')
+    .replace(/[\\^~%#&{}_$]/g, (c) => COMMENT_ESCAPES[c] ?? `\\${c}`)
     .trim()
 }
 
 /** Turns stored comment text back into what the user typed. */
 export function unescapeCommentText(value: string): string {
-  return value.replace(/\\textbackslash\{\}/g, '\\').replace(/\\([%#&{}])/g, '$1')
+  return value.replace(
+    /\\text(?:backslash|asciicircum|asciitilde)\{\}|\\([%#&{}_$])/g,
+    (command, char?: string) => char ?? COMMENT_UNESCAPES[command]
+  )
 }
 
 export function editCommentChange(text: string, mark: ReviewMark, value: string): TextChange | null {
@@ -376,7 +434,7 @@ export function deleteReplyChange(docText: string, reply: ReviewMark): TextChang
 
 /**
  * Computes changes to cleanly remove a comment at or adjacent to `pos`:
- * - `'at'`: resolves the entire thread covering `pos` (keeping highlighted text).
+ * - `'at'`: resolves the entire innermost thread covering `pos` (keeping highlighted text).
  * - `'backward'` (Backspace): removes a `\comment{…}` ending right at `pos`.
  * - `'forward'` (Delete): removes a `\comment{…}` starting right at `pos`.
  */
@@ -388,7 +446,10 @@ export function removeCommentAtPos(
   const marks = scanReviewMarks(docText)
   if (direction === 'at') {
     const threads = groupCommentThreads(docText, marks)
-    const thread = threads.find((t) => pos >= t.from && pos <= t.to)
+    const covering = threads.filter((t) => pos >= t.from && pos <= t.to)
+    const thread =
+      covering.find((t) => t.from === pos) ??
+      covering.sort((a, b) => a.to - a.from - (b.to - b.from))[0]
     return thread ? resolveThreadChanges(thread) : null
   }
 

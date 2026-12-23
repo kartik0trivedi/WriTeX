@@ -1,7 +1,7 @@
 import type { EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { latexSharedDialect } from '../../shared/dialect'
-import { isWrappable } from '../../shared/review'
+import { isHighlightable } from '../../shared/review'
 import { latexAutocompleteExtension } from '../latex/autocomplete'
 import { findPreamble, latex } from '../latex/parser'
 import { suggestMode } from '../latex/suggestMode'
@@ -46,7 +46,7 @@ export const latexWebviewDialect: WebviewDialectAdapter = {
   planCommentInsert(view: EditorView, authorId: string, useRail: boolean): CommentInsertPlan {
     const { from, to } = view.state.selection.main
     const selected = view.state.sliceDoc(from, to)
-    const wrap = from !== to && isWrappable(selected)
+    const wrap = from !== to && isHighlightable(selected)
     const insert = wrap
       ? `\\highlight[id=${authorId}, comment={}]{${selected}}`
       : `\\comment[id=${authorId}]{}`
