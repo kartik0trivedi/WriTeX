@@ -226,6 +226,19 @@ export function initialsOf(name: string): string {
 const WRAPPING_HIGHLIGHT = '\\sethighlightmarkup{\\textcolor{authorcolor}{#1}}'
 
 /**
+ * LaTeX has no margin notes inside captions, footnotes, table cells, boxes or slides, so
+ * `changes` stops the build there. These lines print such comments inline as `[Name: note]`
+ * and keep margin notes everywhere else. `\@arrayparboxrestore` runs at the start of every
+ * float, footnote, minipage and paragraph cell. The limits allow many notes in one paragraph.
+ */
+const BOXED_COMMENTS = [
+  '\\extrafloats{500}\\maxdeadcycles=1000',
+  '\\makeatletter\\let\\wxmarginnote\\Changes@Markup@comment\\newif\\ifwxboxed',
+  '\\g@addto@macro\\@arrayparboxrestore{\\wxboxedtrue}\\@ifclassloaded{beamer}{\\wxboxedtrue}{}',
+  '\\setcommentmarkup{\\ifinner\\wxboxedtrue\\fi\\ifwxboxed{\\scriptsize\\textcolor{authorcolor}{\\ [\\textbf{#3}: #1]}}\\else\\wxmarginnote{#1}{#2}{#3}\\fi}\\makeatother',
+]
+
+/**
  * `verbatim` and `comment` define a `comment` environment, and `changes` refuses to load when
  * `\comment` exists. These lines free the name while `changes` loads, then make `\comment` a
  * review note everywhere except in `\begin{comment}`.
@@ -253,7 +266,7 @@ export function reviewSetupChanges(rootText: string, author: { id: string; name:
     if (clash) lines.push(FREE_COMMENT_NAME)
     lines.push('\\usepackage{changes}')
     if (clash) lines.push(...SHARE_COMMENT_NAME)
-    lines.push(WRAPPING_HIGHLIGHT)
+    lines.push(WRAPPING_HIGHLIGHT, ...BOXED_COMMENTS)
   }
   if (!parseChangesAuthors(rootText).some((a) => a.id === author.id)) {
     const safeName = author.name.replace(/[{}\\%#&_$^~]/g, ' ').replace(/\s+/g, ' ').trim()

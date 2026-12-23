@@ -7,6 +7,7 @@ All notable changes to **WriTeX** are documented in this file.
 ### Fixed
 - **Comments no longer break the LaTeX build:** `_`, `$`, `^`, and `~` typed in a margin comment are now escaped (and shown as typed in the card), so notes such as `table3_study1` compile. Comments are plain text, so `$…$` in a note prints literally.
 - **Nested comment threads:** Replies to a highlight that contains another comment now stay in the outer thread, and × on the inner comment resolves the inner thread only.
+- **Comments in captions, footnotes, tables, boxes, and Beamer slides:** These no longer stop the PDF build. LaTeX has no margin notes there, so the comment prints inline as `[Name: note]`. Paragraphs with very many comments also build. Applies to documents newly set up for review.
 - **Review setup with `verbatim` / `comment`:** Adding a first comment to a document that loads either package no longer stops the build with "Command comment is already defined"; `\begin{comment}` keeps working.
 - **Highlighting awkward selections:** Commenting on half a formula, several table cells, a heading, a list item, or `\verb` now adds a note after the selection instead of a `\highlight` that cannot compile.
 - **Author names and Windows line endings:** Special characters in author names no longer break the preamble, and replies on a new line in CRLF files stay in their thread.

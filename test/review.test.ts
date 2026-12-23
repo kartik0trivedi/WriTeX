@@ -60,7 +60,10 @@ describe('review marks', () => {
     const root = '\\documentclass{article}\n\\begin{document}\nHi\n\\end{document}'
     const changes = reviewSetupChanges(root, { id: 'KT', name: 'Kartik Trivedi' })
     const out = apply(root, changes[0])
-    expect(out).toContain('\\usepackage{changes}\n\\sethighlightmarkup{\\textcolor{authorcolor}{#1}}\n\\definechangesauthor[name={Kartik Trivedi}]{KT}\n\\begin{document}')
+    expect(out).toContain('\\usepackage{changes}\n\\sethighlightmarkup{\\textcolor{authorcolor}{#1}}\n')
+    expect(out).toContain('\\@arrayparboxrestore{\\wxboxedtrue}')
+    expect(out).toContain('\\makeatother\n\\definechangesauthor[name={Kartik Trivedi}]{KT}\n\\begin{document}')
+    expect(scanReviewMarks(out)).toEqual([])
     expect(reviewSetupChanges(out, { id: 'KT', name: 'Kartik Trivedi' })).toEqual([])
   })
 
