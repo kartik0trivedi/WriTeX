@@ -137,15 +137,14 @@ function replaceParenScripts(src: string): string {
   return out
 }
 
-/** Converts simple `a/b` or `(a+b)/(c+d)` Typst fractions into `\frac{...}{...}`. */
+/** Converts simple `a/b`, `(a+b)^2/n`, or `(a+b)/(c+d)` Typst fractions into `\frac{...}{...}`. */
 function replaceSimpleFractions(src: string): string {
   // Handle parenthesized fractions first: (...)/(...)
   let res = src.replace(/\(([^()]+)\)\s*\/\s*\(([^()]+)\)/g, '\\frac{$1}{$2}')
-  // Handle simple token/token fractions: a/b, 1/2, \alpha_i/n
-  res = res.replace(
-    /((?:\\[A-Za-z]+|[A-Za-z0-9]+)(?:_\{[^}]+\}|_[A-Za-z0-9]|\^\{[^}]+\}|\^[A-Za-z0-9])*)\s*\/\s*((?:\\[A-Za-z]+|[A-Za-z0-9]+)(?:_\{[^}]+\}|_[A-Za-z0-9]|\^\{[^}]+\}|\^[A-Za-z0-9])*)/g,
-    '\\frac{$1}{$2}'
-  )
+  // Handle parenthesized numerator with optional power over token: (x - mu)^2 / n
+  const atom =
+    '(?:\\([^()]+\\)|\\\\[A-Za-z]+|[A-Za-z0-9]+)(?:_\\{[^}]+\\}|_[A-Za-z0-9]|\\^\\{[^}]+\\}|\\^[A-Za-z0-9])*'
+  res = res.replace(new RegExp(`(${atom})\\s*/\\s*(${atom})`, 'g'), '\\frac{$1}{$2}')
   return res
 }
 

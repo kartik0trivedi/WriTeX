@@ -104,6 +104,15 @@ class FootnoteBadgeWidget extends WidgetType {
   }
 }
 
+/** Strict interior touch (cursor sitting on an outer edge does not reveal hidden syntax). */
+function selectionTouchesStrict(state: EditorState, from: number, to: number): boolean {
+  for (const range of state.selection.ranges) {
+    if (range.from < to && range.to > from) return true
+    if (range.empty && range.from > from && range.from < to) return true
+  }
+  return false
+}
+
 function selectionTouches(state: EditorState, from: number, to: number): boolean {
   for (const range of state.selection.ranges) {
     if (range.from <= to && range.to >= from) return true
@@ -205,11 +214,11 @@ function decorateTypstReviewMarks(state: EditorState, ranges: Range<Decoration>[
 
     const touchesSyntax =
       mark.kind === 'replaced' && mark.old
-        ? selectionTouches(state, mark.from, oldContentFrom!) ||
-          selectionTouches(state, oldContentTo!, bodyContentFrom) ||
-          selectionTouches(state, bodyContentTo, mark.to)
-        : selectionTouches(state, mark.from, bodyContentFrom) ||
-          selectionTouches(state, bodyContentTo, mark.to)
+        ? selectionTouchesStrict(state, mark.from, oldContentFrom!) ||
+          selectionTouchesStrict(state, oldContentTo!, bodyContentFrom) ||
+          selectionTouchesStrict(state, bodyContentTo, mark.to)
+        : selectionTouchesStrict(state, mark.from, bodyContentFrom) ||
+          selectionTouchesStrict(state, bodyContentTo, mark.to)
 
     const showMarks = review.markup === 'all'
 

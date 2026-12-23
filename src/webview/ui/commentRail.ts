@@ -165,6 +165,9 @@ export function commentRail(): Extension {
       }
 
       update(update: ViewUpdate) {
+        if (update.docChanged && pendingEditAt !== null) {
+          pendingEditAt = update.changes.mapPos(pendingEditAt, 1)
+        }
         const viewChanged = update.transactions.some((tr) =>
           tr.effects.some((e) => e.is(setMarkupViewEffect) || e.is(setCommentRailEffect))
         )
