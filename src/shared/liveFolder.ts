@@ -2,7 +2,7 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 
 /** Text files synced via Yjs CRDT in Folder Live Sharing. */
-export const EDITABLE_LIVE_EXTS = new Set(['.tex', '.bib', '.sty', '.cls', '.bst'])
+export const EDITABLE_LIVE_EXTS = new Set(['.tex', '.typ', '.bib', '.sty', '.cls', '.bst'])
 
 /** Read-only figure/document assets served via token-gated HTTP in Folder Live Sharing. */
 export const ASSET_LIVE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.svg', '.pdf'])

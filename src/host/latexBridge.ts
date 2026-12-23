@@ -6,6 +6,7 @@ import { parseLatexBuildErrors } from '../shared/buildErrors'
 import { scanLatexSafety } from '../shared/latexSafety'
 import { LATEX_TEMPLATES, hasDocumentClass, wrapExistingContent } from '../shared/templates'
 import { resolveProjectRoot } from './projectIndex'
+import { buildTypstPdf, viewTypstPdf } from './typstBridge'
 
 let getLiveHostedScanFiles:
   | ((uri: vscode.Uri) => Array<{ name: string; content: string }> | null)
@@ -57,25 +58,26 @@ async function resolveExecutable(name: string): Promise<string | null> {
   return null
 }
 
-function resolveActiveTexUri(explicitUri?: vscode.Uri): vscode.Uri | undefined {
-  if (explicitUri && explicitUri.fsPath.toLowerCase().endsWith('.tex')) {
+function resolveActiveDocUri(explicitUri?: vscode.Uri): vscode.Uri | undefined {
+  const isSupported = (u: vscode.Uri) => /\.(?:tex|typ)$/i.test(u.fsPath)
+  if (explicitUri && isSupported(explicitUri)) {
     return explicitUri
   }
 
   const activeTab = vscode.window.tabGroups.activeTabGroup.activeTab
   if (activeTab?.input instanceof vscode.TabInputCustom) {
-    if (activeTab.input.uri.fsPath.toLowerCase().endsWith('.tex')) {
+    if (isSupported(activeTab.input.uri)) {
       return activeTab.input.uri
     }
   }
   if (activeTab?.input instanceof vscode.TabInputText) {
-    if (activeTab.input.uri.fsPath.toLowerCase().endsWith('.tex')) {
+    if (isSupported(activeTab.input.uri)) {
       return activeTab.input.uri
     }
   }
 
   const editorUri = vscode.window.activeTextEditor?.document.uri
-  if (editorUri && editorUri.fsPath.toLowerCase().endsWith('.tex')) {
+  if (editorUri && isSupported(editorUri)) {
     return editorUri
   }
 
@@ -279,9 +281,13 @@ function buildArgsFor(compiler: string, fileName: string): string[] {
 }
 
 export async function buildPdf(uri?: vscode.Uri): Promise<void> {
-  const activeUri = resolveActiveTexUri(uri)
+  const activeUri = resolveActiveDocUri(uri)
   if (!activeUri) {
-    void vscode.window.showWarningMessage('WriTeX: Open a .tex file first to build a PDF.')
+    void vscode.window.showWarningMessage('WriTeX: Open a .tex or .typ file first to build a PDF.')
+    return
+  }
+  if (activeUri.fsPath.toLowerCase().endsWith('.typ')) {
+    await buildTypstPdf(activeUri)
     return
   }
 
@@ -487,12 +493,16 @@ export async function buildPdf(uri?: vscode.Uri): Promise<void> {
 }
 
 export async function viewPdf(uri?: vscode.Uri): Promise<void> {
-  const activeUri = resolveActiveTexUri(uri)
-  const texUri = activeUri ? ((await resolveProjectRoot(activeUri)) ?? activeUri) : undefined
-  if (!texUri) {
-    void vscode.window.showWarningMessage('WriTeX: Open a .tex file first to preview its PDF.')
+  const activeUri = resolveActiveDocUri(uri)
+  if (!activeUri) {
+    void vscode.window.showWarningMessage('WriTeX: Open a .tex or .typ file first to preview its PDF.')
     return
   }
+  if (activeUri.fsPath.toLowerCase().endsWith('.typ')) {
+    await viewTypstPdf(activeUri)
+    return
+  }
+  const texUri = (await resolveProjectRoot(activeUri)) ?? activeUri
 
   const pdfUri = getPdfUri(texUri)
   try {

@@ -37,6 +37,10 @@ export function getWorkspaceLabels(): readonly LabelEntry[] {
   return cachedLabels
 }
 
+export function getWorkspaceCitations(): readonly BibEntry[] {
+  return cachedCitations
+}
+
 function extractSurname(rawAuthor: string): string {
   const cleaned = rawAuthor.replace(/[{}]/g, '').trim()
   if (!cleaned) return ''

@@ -6,6 +6,7 @@ import { DEFAULT_MARKER_STATE, LAYOUT_CATEGORIES, type MarkerState } from '../sh
 import type { HostToWebviewMessage, LayoutReport, LiveSessionState, WebviewToHostMessage } from '../shared/messages'
 import { bibKeys, usesBiblatex } from '../shared/project'
 import { reviewSetupChanges } from '../shared/review'
+import { TYPST_REVIEW_PREAMBLE, hasTypstReviewSetup } from '../shared/typstReview'
 import type {
   HostToSidebarMessage,
   SidebarGrammarSource,
@@ -15,7 +16,7 @@ import type {
 } from '../shared/sidebarMessages'
 import type { CommandVisualRole } from '../shared/styleRules'
 import { reviewAuthor } from './baseTextProvider'
-import { TEX_VIEW_TYPE } from './editorToggle'
+import { TEX_VIEW_TYPE, viewTypeForUri } from './editorToggle'
 import {
   type ProjectData,
   collectProject,
@@ -295,8 +296,12 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
   /** Opens a project file in the visual editor, optionally moving the cursor to `from`. */
   private async openProjectFile(filePath: string, from?: number, create = false): Promise<void> {
     if (create) {
+      const isTypst = filePath.toLowerCase().endsWith('.typ')
       const root = this.project?.root
-      const header = root ? `% !TEX root = ${path.relative(path.dirname(filePath), root).split(path.sep).join('/')}\n\n` : ''
+      const header =
+        !isTypst && root
+          ? `% !TEX root = ${path.relative(path.dirname(filePath), root).split(path.sep).join('/')}\n\n`
+          : ''
       try {
         await fs.mkdir(path.dirname(filePath), { recursive: true })
         await fs.writeFile(filePath, header, { flag: 'wx' })
@@ -316,11 +321,28 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
       return
     }
     if (from !== undefined) this.pendingReveal.set(filePath, from)
-    await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(filePath), TEX_VIEW_TYPE)
+    const targetUri = vscode.Uri.file(filePath)
+    await vscode.commands.executeCommand('vscode.openWith', targetUri, viewTypeForUri(targetUri))
     this.scheduleProjectRefresh(300)
   }
 
   private async openInclude(document: vscode.TextDocument, command: string, target: string): Promise<void> {
+    if (document.uri.fsPath.toLowerCase().endsWith('.typ')) {
+      const cleaned = target.endsWith('.typ') ? target : `${target}.typ`
+      const resolvedPath = path.resolve(path.dirname(document.uri.fsPath), cleaned)
+      try {
+        await fs.access(resolvedPath)
+        await this.openProjectFile(resolvedPath)
+        return
+      } catch {
+        const choice = await vscode.window.showWarningMessage(
+          `WriTeX: ${path.basename(resolvedPath)} does not exist yet.`,
+          'Create File'
+        )
+        if (choice === 'Create File') await this.openProjectFile(resolvedPath, undefined, true)
+        return
+      }
+    }
     const root = (await resolveProjectRoot(document.uri)) ?? document.uri
     const resolved = await resolveIncludeTarget(
       command,
@@ -373,10 +395,14 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
     try {
       const keys = await pickCitationKeys()
       if (keys.length === 0) return
-      const project = await this.refreshProject()
+      const activeEntry = this.panels.get(panel)
+      const isTypst = Boolean(activeEntry?.document?.uri.fsPath.toLowerCase().endsWith('.typ'))
+      const project = isTypst ? null : await this.refreshProject()
       if (project) await this.addEntriesToBib(keys, project, false)
       const rootText = project ? ((await readText(project.root)) ?? '') : ''
-      const text = `\\${this.citeCommand(rootText)}{${keys.join(',')}}`
+      const text = isTypst
+        ? keys.map((k) => `@${k}`).join(' ')
+        : `\\${this.citeCommand(rootText)}{${keys.join(',')}}`
       panel.reveal(panel.viewColumn, false)
       void panel.webview.postMessage({ type: 'insertText', text } satisfies HostToWebviewMessage)
     } catch (err) {
@@ -483,8 +509,16 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
   // ---------------------------------------------------------------------------
   // Review marks (changes package)
 
-  /** Adds `\usepackage{changes}` and this author's `\definechangesauthor` to the project root. */
+  /** Adds `\usepackage{changes}` (LaTeX) or `#import "@preview/zebra-mark:0.1.0": *` (Typst). */
   private async ensureReviewSetup(document: vscode.TextDocument): Promise<void> {
+    if (document.uri.fsPath.toLowerCase().endsWith('.typ')) {
+      const text = document.getText()
+      if (hasTypstReviewSetup(text)) return
+      const edit = new vscode.WorkspaceEdit()
+      edit.insert(document.uri, new vscode.Position(0, 0), TYPST_REVIEW_PREAMBLE)
+      await vscode.workspace.applyEdit(edit)
+      return
+    }
     const rootUri = (await resolveProjectRoot(document.uri)) ?? document.uri
     const rootDoc = await vscode.workspace.openTextDocument(rootUri)
     const changes = reviewSetupChanges(rootDoc.getText(), reviewAuthor(document.uri))
@@ -538,7 +572,12 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
             isGuest,
           }
         : null,
-      sourceEditorOpen: !entry && Boolean(activeText?.uri.fsPath.toLowerCase().endsWith('.tex')),
+      sourceEditorOpen:
+        !entry &&
+        Boolean(
+          activeText &&
+            /\.(?:tex|typ)$/i.test(activeText.uri.fsPath)
+        ),
       markers: this.markers,
       grammar: this.grammar,
     })

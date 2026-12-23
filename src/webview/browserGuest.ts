@@ -1,6 +1,7 @@
 import { x25519 } from '@noble/curves/ed25519.js'
 import { ml_kem768 } from '@noble/post-quantum/ml-kem.js'
 import * as Y from 'yjs'
+import { detectDialectFromPath } from '../shared/dialect'
 import { extractLabels, parseBibtex } from '../shared/latexIndex'
 import type {
   BibEntry,
@@ -11,6 +12,7 @@ import type {
   WebviewToHostMessage,
 } from '../shared/messages'
 import type { StyleRulePack } from '../shared/styleRules'
+import { extractTypstLabels } from '../shared/typstIndex'
 
 const PROTOCOL_INFO = new TextEncoder().encode('writex-live-pq-v1')
 const PEER_COLORS = ['#2f6fdb', '#c25a12', '#8a44c4', '#1f8a5b', '#c2337a', '#0f7f8f']
@@ -242,10 +244,13 @@ function emitBrowserCompletions(): void {
   const labels: LabelEntry[] = []
   for (const file of sharedFiles) {
     const text = ydoc.getText(ytextKey(file, entryFile)).toString()
-    if (file.toLowerCase().endsWith('.bib')) {
+    const lower = file.toLowerCase()
+    if (lower.endsWith('.bib')) {
       citations.push(...parseBibtex(text, file))
-    } else if (file.toLowerCase().endsWith('.tex')) {
+    } else if (lower.endsWith('.tex')) {
       labels.push(...extractLabels(text, file))
+    } else if (lower.endsWith('.typ')) {
+      labels.push(...extractTypstLabels(text, file))
     }
   }
   emitToWebview({ type: 'completions', citations, labels })
@@ -382,6 +387,7 @@ function switchGuestFile(relPath: string): void {
       showToolbar: true,
       reviewAuthor: guestAuthor,
       capabilities: browserCapabilities(),
+      dialect: detectDialectFromPath(activeFile),
     },
   })
   if (guestStyleRules) {
@@ -488,7 +494,8 @@ function applyLocalDiffToYjs(nextText: string): void {
 
       case 'openInclude': {
         const cleaned = msg.target.replace(/^\.\//, '')
-        const candidate = cleaned.endsWith('.tex') ? cleaned : `${cleaned}.tex`
+        const defaultExt = activeFile.toLowerCase().endsWith('.typ') ? '.typ' : '.tex'
+        const candidate = /\.(?:tex|typ)$/i.test(cleaned) ? cleaned : `${cleaned}${defaultExt}`
         if (sharedFiles.includes(candidate)) {
           switchGuestFile(candidate)
         }
@@ -737,6 +744,7 @@ window.addEventListener('DOMContentLoaded', () => {
               showToolbar: true,
               reviewAuthor: guestAuthor,
               capabilities: browserCapabilities(),
+              dialect: detectDialectFromPath(activeFile),
             },
           })
           if (guestStyleRules) {

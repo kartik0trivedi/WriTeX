@@ -15,6 +15,7 @@ import {
   formatPageSetupSummary,
   parsePageSetup,
 } from '../../shared/pageSetup'
+import { applyTypstPageSetup, parseTypstPageSetup } from '../../shared/typstPageSetup'
 import { LATEX_TEMPLATES, wrapExistingContent } from '../../shared/templates'
 import {
   type BlockStyle,
@@ -22,6 +23,7 @@ import {
   computeClearFormatting,
   detectBlockStyle,
   detectListEnvironment,
+  getFormattingDialect,
   isFormatActive,
   wrapSelection,
 } from './floatingToolbar'
@@ -191,12 +193,18 @@ function createPageSetupDropdown(
   title.className = 'wx-popover-title'
   title.textContent = 'Page Setup'
 
-  let currentSetup: PageSetup = parsePageSetup(view.state.doc.toString())
+  const parseSetupForDialect = (text: string): PageSetup =>
+    getFormattingDialect() === 'typst' ? parseTypstPageSetup(text) : parsePageSetup(text)
+
+  const applySetupForDialect = (text: string, setup: PageSetup): string =>
+    getFormattingDialect() === 'typst' ? applyTypstPageSetup(text, setup) : applyPageSetup(text, setup)
+
+  let currentSetup: PageSetup = parseSetupForDialect(view.state.doc.toString())
 
   const commitSetup = (patch: Partial<PageSetup>) => {
     currentSetup = { ...currentSetup, ...patch }
     const docText = view.state.doc.toString()
-    const nextText = applyPageSetup(docText, currentSetup)
+    const nextText = applySetupForDialect(docText, currentSetup)
     if (nextText !== docText) {
       // Only replace up to \begin{document} so body selection stays intact
       const beginOld = docText.indexOf('\\begin{document}')
@@ -349,7 +357,7 @@ function createPageSetupDropdown(
     const opening = !menu.classList.contains('wx-dropdown-open')
     closeAll(menu)
     if (opening) {
-      currentSetup = parsePageSetup(view.state.doc.toString())
+      currentSetup = parseSetupForDialect(view.state.doc.toString())
       paperRow.select.value = currentSetup.paperSize
       fontRow.select.value = currentSetup.fontSize
       marginRow.select.value = currentSetup.margins
@@ -496,7 +504,20 @@ function createStyleExtraDropdown(
   return wrap
 }
 
+function buildTypstTable(rows: number, cols: number): { before: string; after: string } {
+  const headerCells = Array.from({ length: cols }, (_, c) => `[Header ${c + 1}]`).join(', ')
+  const bodyRows = Array.from({ length: Math.max(1, rows - 1) }, () =>
+    '  ' + Array.from({ length: cols }, () => '[ ]').join(', ') + ','
+  ).join('\n')
+  const before = `#table(\n  columns: ${cols},\n  table.header(${headerCells}),\n  [`
+  const after = `],\n${bodyRows.slice(3)}\n)\n`
+  return { before, after }
+}
+
 function buildLatexTable(rows: number, cols: number): { before: string; after: string } {
+  if (getFormattingDialect() === 'typst') {
+    return buildTypstTable(rows, cols)
+  }
   const colSpec = 'l'.repeat(cols)
   const headerCells = Array.from({ length: cols }, (_, c) => `Header ${c + 1}`).join(' & ')
   const bodyRows = Array.from({ length: Math.max(1, rows - 1) }, () =>
@@ -956,11 +977,15 @@ export function mountTopToolbar(
   const inlineMathBtn = createIconButton(ICONS.inlineMath, 'Inline Math (Cmd/Ctrl+M)', () =>
     wrapSelection(view, '$', '$')
   )
-  const bulletListBtn = createIconButton(ICONS.bulletList, 'Bulleted List (itemize)', () =>
-    insertBlock(view, '\\begin{itemize}\n  \\item ', '\n\\end{itemize}\n')
+  const bulletListBtn = createIconButton(ICONS.bulletList, 'Bulleted List', () =>
+    getFormattingDialect() === 'typst'
+      ? insertBlock(view, '- ', '\n')
+      : insertBlock(view, '\\begin{itemize}\n  \\item ', '\n\\end{itemize}\n')
   )
-  const orderedListBtn = createIconButton(ICONS.orderedList, 'Numbered List (enumerate)', () =>
-    insertBlock(view, '\\begin{enumerate}\n  \\item ', '\n\\end{enumerate}\n')
+  const orderedListBtn = createIconButton(ICONS.orderedList, 'Numbered List', () =>
+    getFormattingDialect() === 'typst'
+      ? insertBlock(view, '+ ', '\n')
+      : insertBlock(view, '\\begin{enumerate}\n  \\item ', '\n\\end{enumerate}\n')
   )
   const quoteBtn = createIconButton(ICONS.quote, 'Block Quote (quote)', () => {
     const target = detectBlockStyle(view.state) === 'quote' ? 'body' : 'quote'

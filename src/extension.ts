@@ -5,11 +5,14 @@ import { LiveSessionManager } from './host/liveSessionManager'
 import { createNewDocumentFromTemplate } from './host/templates'
 import { WritexSidebarProvider } from './host/sidebar'
 import { TexEditorProvider } from './host/texProvider'
+import { TypEditorProvider } from './host/typProvider'
+import { setLiveSessionTypstSafetyHook } from './host/typstBridge'
 
 export function activate(context: vscode.ExtensionContext): void {
   const sidebar = new WritexSidebarProvider(context)
   const liveSessions = new LiveSessionManager(context)
   setLiveSessionSafetyHook((uri) => liveSessions.getHostedFilesForSafetyScan(uri))
+  setLiveSessionTypstSafetyHook((uri) => liveSessions.getHostedTypstFilesForSafetyScan(uri))
   liveSessions.setStateListener((state) => sidebar.setLiveState(state))
   liveSessions.setGuestPanelBridge({
     registerGuestPanel: (panel, fileName) => sidebar.registerGuestPanel(panel, fileName),
@@ -23,6 +26,7 @@ export function activate(context: vscode.ExtensionContext): void {
     liveSessions,
     WritexSidebarProvider.register(context, sidebar),
     TexEditorProvider.register(context, sidebar, liveSessions),
+    TypEditorProvider.register(context, sidebar, liveSessions),
     vscode.commands.registerCommand('writex.toggleLayoutMarkers', () => sidebar.toggleMarkers()),
     vscode.commands.registerCommand('writex.insertCitation', () => sidebar.insertCitationInActiveEditor()),
     vscode.commands.registerCommand('writex.toggleEditor', toggleEditor),

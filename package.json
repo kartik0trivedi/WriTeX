@@ -1,10 +1,10 @@
 {
   "name": "writex",
   "publisher": "writex",
-  "displayName": "WriTeX — Visual LaTeX Editor",
-  "description": "Free, local-first visual / WYSIWYG LaTeX editor for VS Code & VSCodium — a serverless Overleaf alternative with Word-style margin comments, Git workflows, Zotero, and encrypted P2P live collaboration.",
+  "displayName": "WriTeX — Visual LaTeX & Typst Editor",
+  "description": "Free, local-first visual / WYSIWYG LaTeX & Typst editor for VS Code & VSCodium — a serverless Overleaf alternative with Word-style margin comments, Git workflows, Zotero, and encrypted P2P live collaboration.",
   "icon": "media/icon.png",
-  "version": "0.5.3",
+  "version": "0.6.0",
   "license": "MIT",
   "homepage": "https://github.com/kartik0trivedi/WriTeX#readme",
   "repository": {
@@ -14,6 +14,7 @@
   "keywords": [
     "latex",
     "tex",
+    "typst",
     "wysiwyg",
     "visual-latex",
     "overleaf-alternative",
@@ -44,6 +45,7 @@
   "main": "./dist/extension.js",
   "activationEvents": [
     "onCustomEditor:writex.texEditor",
+    "onCustomEditor:writex.typEditor",
     "onView:writex.sidebar"
   ],
   "contributes": {
@@ -54,6 +56,16 @@
         "selector": [
           {
             "filenamePattern": "*.tex"
+          }
+        ],
+        "priority": "option"
+      },
+      {
+        "viewType": "writex.typEditor",
+        "displayName": "WriTeX Visual Editor (Typst)",
+        "selector": [
+          {
+            "filenamePattern": "*.typ"
           }
         ],
         "priority": "option"
@@ -122,37 +134,37 @@
         "command": "writex.toggleEditor",
         "key": "ctrl+alt+e",
         "mac": "cmd+alt+e",
-        "when": "resourceExtname == .tex"
+        "when": "resourceExtname == .tex || resourceExtname == .typ"
       },
       {
         "command": "writex.buildPdf",
         "key": "ctrl+alt+b",
         "mac": "cmd+alt+b",
-        "when": "activeCustomEditorId == writex.texEditor"
+        "when": "activeCustomEditorId == writex.texEditor || activeCustomEditorId == writex.typEditor"
       },
       {
         "command": "writex.insertCitation",
         "key": "ctrl+alt+c",
         "mac": "cmd+alt+c",
-        "when": "activeCustomEditorId == writex.texEditor"
+        "when": "activeCustomEditorId == writex.texEditor || activeCustomEditorId == writex.typEditor"
       },
       {
         "command": "workbench.action.files.saveWithoutFormatting",
         "key": "ctrl+s",
         "mac": "cmd+s",
-        "when": "activeCustomEditorId == writex.texEditor && !config.writex.formatOnSave"
+        "when": "(activeCustomEditorId == writex.texEditor || activeCustomEditorId == writex.typEditor) && !config.writex.formatOnSave"
       }
     ],
     "menus": {
       "editor/title": [
         {
           "command": "writex.toggleEditor",
-          "when": "resourceExtname == .tex",
+          "when": "resourceExtname == .tex || resourceExtname == .typ",
           "group": "navigation@10"
         },
         {
           "command": "writex.buildPdf",
-          "when": "activeCustomEditorId == writex.texEditor",
+          "when": "activeCustomEditorId == writex.texEditor || activeCustomEditorId == writex.typEditor",
           "group": "navigation@11"
         }
       ]
@@ -284,6 +296,7 @@
     "@lezer/lr": "^1.4.2",
     "@noble/curves": "^2.5.1",
     "@noble/post-quantum": "^0.8.0",
+    "codemirror-typst": "^0.1.2",
     "katex": "^0.16.21",
     "ovsx": "^1.5.0",
     "ws": "^8.23.4",

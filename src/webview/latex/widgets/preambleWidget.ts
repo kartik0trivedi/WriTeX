@@ -28,13 +28,28 @@ export class PreambleWidget extends WidgetType {
     button.type = 'button'
     button.className = 'wx-preamble-pill'
 
+    const isTypst = this.documentClass === 'Typst'
     const parts: string[] = ['Document Preamble']
     if (this.documentClass) parts.push(this.documentClass)
     if (this.packageCount > 0) {
-      parts.push(`${this.packageCount} ${this.packageCount === 1 ? 'package' : 'packages'}`)
+      const unit = isTypst
+        ? this.packageCount === 1
+          ? 'import'
+          : 'imports'
+        : this.packageCount === 1
+          ? 'package'
+          : 'packages'
+      parts.push(`${this.packageCount} ${unit}`)
     }
     if (this.macroCount > 0) {
-      parts.push(`${this.macroCount} ${this.macroCount === 1 ? 'macro' : 'macros'}`)
+      const unit = isTypst
+        ? this.macroCount === 1
+          ? 'rule'
+          : 'rules'
+        : this.macroCount === 1
+          ? 'macro'
+          : 'macros'
+      parts.push(`${this.macroCount} ${unit}`)
     }
 
     const label = document.createElement('span')

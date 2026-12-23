@@ -1,5 +1,5 @@
 import type { MarkerState } from './layout'
-import type { LayoutReport, LiveSessionState, TextChange } from './messages'
+import type { DocumentDialect, LayoutReport, LiveSessionState, TextChange } from './messages'
 import type { CommandVisualRole } from './styleRules'
 
 export interface SidebarGrammarSource {
@@ -41,6 +41,7 @@ export type ZoteroStatus = 'unknown' | 'ready' | 'offline'
 
 export interface SidebarEditorState {
   fileName: string
+  dialect?: DocumentDialect
   report?: LayoutReport
   /** True when the active tab is a joined WriTeX Live Guest session. */
   isGuest?: boolean

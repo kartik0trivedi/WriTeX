@@ -4,6 +4,8 @@ import type { StyleRulePack } from './styleRules'
 
 export type FontFamilySetting = 'serif' | 'sans-serif' | 'monospace'
 
+export type DocumentDialect = 'latex' | 'typst'
+
 export interface EditorCapabilities {
   zotero?: boolean
   sourceToggle?: boolean
@@ -12,6 +14,8 @@ export interface EditorCapabilities {
 }
 
 export interface EditorSettings {
+  /** Active markup dialect (defaults to `'latex'`). */
+  dialect?: DocumentDialect
   fontFamily: FontFamilySetting
   pageMaxWidth: number
   showLineNumbers: boolean

@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { userInfo } from 'node:os'
 import * as path from 'node:path'
 import * as vscode from 'vscode'
+import { detectDialectFromPath } from '../shared/dialect'
 import { renderEditorShellBody } from '../shared/editorShellHtml'
 import type {
   EditorSettings,
@@ -69,11 +70,12 @@ export function reviewAuthor(uri?: vscode.Uri): { id: string; name: string } {
 
 export function readWritexSettings(uri?: vscode.Uri): EditorSettings {
   const config = vscode.workspace.getConfiguration('writex', uri)
+  const dialect = uri ? detectDialectFromPath(uri.fsPath) : 'latex'
   const fontFamily = config.get<FontFamilySetting>('fontFamily', 'serif')
   const pageMaxWidth = config.get<number>('pageMaxWidth', 780)
   const showLineNumbers = config.get<boolean>('showLineNumbers', false)
   const showToolbar = config.get<boolean>('showToolbar', true)
-  return { fontFamily, pageMaxWidth, showLineNumbers, showToolbar, reviewAuthor: reviewAuthor(uri) }
+  return { dialect, fontFamily, pageMaxWidth, showLineNumbers, showToolbar, reviewAuthor: reviewAuthor(uri) }
 }
 
 export function buildEditorWebviewHtml(extensionUri: vscode.Uri, webview: vscode.Webview): string {
@@ -129,12 +131,7 @@ export abstract class BaseTextEditorProvider implements vscode.CustomTextEditorP
   ): void {}
 
   protected readSettings(uri: vscode.Uri): EditorSettings {
-    const config = vscode.workspace.getConfiguration('writex', uri)
-    const fontFamily = config.get<FontFamilySetting>('fontFamily', 'serif')
-    const pageMaxWidth = config.get<number>('pageMaxWidth', 780)
-    const showLineNumbers = config.get<boolean>('showLineNumbers', false)
-    const showToolbar = config.get<boolean>('showToolbar', true)
-    return { fontFamily, pageMaxWidth, showLineNumbers, showToolbar, reviewAuthor: reviewAuthor(uri) }
+    return readWritexSettings(uri)
   }
 
   async resolveCustomTextEditor(

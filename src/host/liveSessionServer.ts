@@ -27,6 +27,11 @@ import {
 } from '../shared/pqCrypto'
 import { reviewSetupChanges } from '../shared/review'
 import type { StyleRulePack } from '../shared/styleRules'
+import {
+  TYPST_REVIEW_PREAMBLE,
+  hasTypstReviewSetup,
+  isAllowedTypstSuggestEdit,
+} from '../shared/typstReview'
 
 export interface ConnectedPeerInfo {
   peerId: string
@@ -177,9 +182,11 @@ function safeTokenEqual(provided: string, expected: string): boolean {
   return timingSafeEqual(a, b)
 }
 
-function findSectionNearOffset(text: string, offset: number): string | null {
+function findSectionNearOffset(text: string, offset: number, filePath = ''): string | null {
   const before = text.slice(0, Math.max(0, Math.min(text.length, offset)))
-  const re = /\\(?:chapter|section|subsection)\*?\{([^}\n]+)\}/g
+  const re = filePath.toLowerCase().endsWith('.typ')
+    ? /^={1,4}\s+([^\n<]+)/gm
+    : /\\(?:chapter|section|subsection)\*?\{([^}\n]+)\}/g
   let last: string | null = null
   let m: RegExpExecArray | null
   while ((m = re.exec(before)) !== null) {
@@ -997,7 +1004,10 @@ export class LiveSessionServer {
             const candidateText = probe
               .getText(ytextKeyForLiveFile(relPath, this.entryFile))
               .toString()
-            if (prevText !== candidateText && !isAllowedSuggestEdit(prevText, candidateText)) {
+            const allowed = relPath.toLowerCase().endsWith('.typ')
+              ? isAllowedTypstSuggestEdit(prevText, candidateText)
+              : isAllowedSuggestEdit(prevText, candidateText)
+            if (prevText !== candidateText && !allowed) {
               this.sendEncrypted(peer, {
                 type: 'rejected_edit',
                 reason: 'Suggest-only role cannot edit prose directly',
@@ -1038,7 +1048,7 @@ export class LiveSessionServer {
           while (diffPos < minL && prevText.charCodeAt(diffPos) === nextText.charCodeAt(diffPos)) {
             diffPos++
           }
-          const sec = findSectionNearOffset(nextText, diffPos)
+          const sec = findSectionNearOffset(nextText, diffPos, relPath)
           if (sec && !peer.stats.sectionsTouched.includes(sec)) {
             peer.stats.sectionsTouched.push(sec)
           }
@@ -1070,6 +1080,14 @@ export class LiveSessionServer {
 
       if (msg.type === 'ensure_review_setup') {
         const current = this.ytext.toString()
+        if (this.entryFile.toLowerCase().endsWith('.typ')) {
+          if (!hasTypstReviewSetup(current)) {
+            const next = `${TYPST_REVIEW_PREAMBLE}${current}`
+            this.applyHostFileText(this.entryFile, next)
+            this.opts.onRemoteDocChange(next, peer.info, this.entryFile)
+          }
+          return
+        }
         const changes = reviewSetupChanges(current, {
           id: peer.info.authorId,
           name: peer.info.name,

@@ -1,10 +1,13 @@
 import type { EditorView } from '@codemirror/view'
+import type { DocumentDialect } from '../../shared/messages'
 import { LATEX_TEMPLATES, type LatexTemplate } from '../../shared/templates'
+import { TYPST_TEMPLATES } from '../../shared/typstTemplates'
 
 export class StarterStripController {
   constructor(
     private readonly container: HTMLElement,
-    private readonly view: EditorView
+    private readonly view: EditorView,
+    private readonly dialect: DocumentDialect = 'latex'
   ) {
     this.render()
     this.update()
@@ -31,8 +34,9 @@ export class StarterStripController {
     title.className = 'wx-starter-title'
     title.textContent = 'Start typing, or choose a starter template:'
 
-    const docs = LATEX_TEMPLATES.filter((t) => t.category === 'document')
-    const slides = LATEX_TEMPLATES.filter((t) => t.category === 'presentation')
+    const templates = this.dialect === 'typst' ? TYPST_TEMPLATES : LATEX_TEMPLATES
+    const docs = templates.filter((t) => t.category === 'document')
+    const slides = templates.filter((t) => t.category === 'presentation')
 
     const makeRow = (categoryLabel: string, list: LatexTemplate[]) => {
       const row = document.createElement('div')
