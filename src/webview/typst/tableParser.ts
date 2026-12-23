@@ -208,13 +208,23 @@ export class TypstTableWidget extends WidgetType {
 
     table.appendChild(tbody)
 
+    const container = document.createElement('div')
+    container.className = 'wx-table-container'
+
     const footer = document.createElement('div')
-    footer.className = 'wx-table-footer'
+    footer.className = 'wx-table-meta'
+
+    const info = document.createElement('span')
+    info.textContent = `Table · ${parsed.rows.length} × ${parsed.columns} · Click any cell to edit`
+
+    const actions = document.createElement('span')
+    actions.className = 'wx-table-actions'
 
     const addRowBtn = document.createElement('button')
     addRowBtn.type = 'button'
-    addRowBtn.className = 'wx-table-btn'
+    addRowBtn.className = 'wx-table-action-btn'
     addRowBtn.textContent = '+ Row'
+    addRowBtn.title = 'Add a row to the table'
     addRowBtn.addEventListener('mousedown', (event) => {
       event.preventDefault()
       event.stopPropagation()
@@ -229,18 +239,20 @@ export class TypstTableWidget extends WidgetType {
 
     const rawBtn = document.createElement('button')
     rawBtn.type = 'button'
-    rawBtn.className = 'wx-table-btn'
+    rawBtn.className = 'wx-table-action-btn'
     rawBtn.textContent = 'Typst'
     rawBtn.title = 'Edit raw Typst #table(...) source'
     rawBtn.addEventListener('mousedown', (event) => {
       event.preventDefault()
       event.stopPropagation()
-      view.dispatch({ selection: { anchor: this.nodeFrom } })
+      view.dispatch({ selection: { anchor: this.nodeFrom }, scrollIntoView: true })
       view.focus()
     })
 
-    footer.append(addRowBtn, rawBtn)
-    wrap.append(table, footer)
+    actions.append(addRowBtn, rawBtn)
+    footer.append(info, actions)
+    container.append(table, footer)
+    wrap.appendChild(container)
     return wrap
   }
 

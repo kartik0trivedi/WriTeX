@@ -6,6 +6,12 @@ import type { CommandVisualRole } from '../../shared/styleRules'
 import { findTypstPreamble } from '../../shared/typstIndex'
 import { scanTypstReviewMarks } from '../../shared/typstReview'
 import {
+  formatCitationAuthorYear,
+  formatCitationTooltip,
+  getCitationByKey,
+  getLabelByKey,
+} from '../latex/autocomplete'
+import {
   commentRailField,
   getReviewView,
   markupViewField,
@@ -13,12 +19,53 @@ import {
   setMarkupViewEffect,
 } from '../latex/reviewState'
 import { CommentAnchorWidget, IncludeWidget, ReviewNoteWidget } from '../latex/reviewWidgets'
-import { getStyleRules, setStyleRulesEffect, styleRulePackField } from '../latex/widgetDecorations'
+import {
+  getStyleRules,
+  setCompletionsVersionEffect,
+  setStyleRulesEffect,
+  styleRulePackField,
+} from '../latex/widgetDecorations'
+import { DividerWidget, InlineTextWidget } from '../latex/widgets/dividerWidget'
 import { ImageWidget } from '../latex/widgets/imageWidget'
 import { MathWidget } from '../latex/widgets/mathWidget'
 import { PreambleWidget } from '../latex/widgets/preambleWidget'
 import { typstMathToLatex } from './mathTranslator'
 import { TypstTableWidget } from './tableParser'
+
+class HiddenLineWidget extends WidgetType {
+  get estimatedHeight(): number {
+    return 0
+  }
+  eq(): boolean {
+    return true
+  }
+  toDOM(): HTMLElement {
+    const el = document.createElement('div')
+    el.className = 'wx-hidden-tag'
+    el.setAttribute('aria-hidden', 'true')
+    return el
+  }
+}
+
+const HIDDEN_LINE_WIDGET = new HiddenLineWidget()
+
+class EnumNumberWidget extends WidgetType {
+  constructor(readonly num: number) {
+    super()
+  }
+  eq(other: EnumNumberWidget): boolean {
+    return other.num === this.num
+  }
+  toDOM(): HTMLElement {
+    const el = document.createElement('span')
+    el.className = 'wx-list-bullet'
+    el.textContent = `${this.num}. `
+    return el
+  }
+  ignoreEvent(): boolean {
+    return false
+  }
+}
 
 class BulletWidget extends WidgetType {
   eq(): boolean {
@@ -73,13 +120,13 @@ const REVIEW_FN_NAMES = new Set(['add', 'del', 'replace', 'hl', 'comment'])
 function roleToCssClass(role: CommandVisualRole): string | null {
   switch (role) {
     case 'heading1':
-      return 'wx-heading-1'
+      return 'wx-h1'
     case 'heading2':
-      return 'wx-heading-2'
+      return 'wx-h2'
     case 'heading3':
-      return 'wx-heading-3'
+      return 'wx-h3'
     case 'heading4':
-      return 'wx-heading-4'
+      return 'wx-h4'
     case 'bold':
       return 'wx-bold'
     case 'italic':
@@ -89,14 +136,14 @@ function roleToCssClass(role: CommandVisualRole): string | null {
     case 'underline':
       return 'wx-underline'
     case 'cite':
-      return 'wx-cite-chip'
+      return 'wx-badge-cite'
     case 'ref':
-      return 'wx-ref-chip'
+      return 'wx-badge-ref'
     case 'label':
-      return 'wx-label-pill'
+      return 'wx-badge-label'
     case 'abstract':
     case 'header-box':
-      return 'wx-quote-inline'
+      return 'wx-quote-line'
     default:
       return null
   }
@@ -248,6 +295,8 @@ function buildTypstDecorations(state: EditorState): DecorationSet {
   const tree = syntaxTree(state)
   const styleRules = getStyleRules(state)
   let footnoteCount = 0
+  let enumCounter = 0
+  let lastEnumLine = -2
 
   // Collapse leading #import / #set / #show / #let preamble block when cursor is outside it
   const preamble = findTypstPreamble(docText)
@@ -280,17 +329,23 @@ function buildTypstDecorations(state: EditorState): DecorationSet {
         const marker = node.node.getChild('HeadingMarker')
         if (!marker) return
         const level = Math.min(4, Math.max(1, marker.to - marker.from))
-        const headingClass = `wx-heading-${level}`
+        const headingClass = `wx-h${level}`
         // Find start of text after `=== `
         let contentFrom = marker.to
         while (contentFrom < to && doc.sliceString(contentFrom, contentFrom + 1) === ' ') {
           contentFrom += 1
         }
+        // Stop heading styling before any trailing `<label>` so the pill keeps normal size
+        const labelChild = node.node.getChild('Label')
+        let contentTo = labelChild ? labelChild.from : to
+        while (contentTo > contentFrom && doc.sliceString(contentTo - 1, contentTo) === ' ') {
+          contentTo -= 1
+        }
         if (!selectionTouches(state, from, contentFrom)) {
           ranges.push(hideRange(from, contentFrom))
         }
-        if (contentFrom < to) {
-          ranges.push(Decoration.mark({ class: headingClass }).range(contentFrom, to))
+        if (contentFrom < contentTo) {
+          ranges.push(Decoration.mark({ class: headingClass }).range(contentFrom, contentTo))
         }
         return
       }
@@ -361,6 +416,20 @@ function buildTypstDecorations(state: EditorState): DecorationSet {
         return
       }
 
+      if (name === 'EnumMarker') {
+        const lineNum = doc.lineAt(from).number
+        enumCounter = lineNum === lastEnumLine + 1 ? enumCounter + 1 : 1
+        lastEnumLine = lineNum
+        let markerEnd = to
+        if (doc.sliceString(to, to + 1) === ' ') markerEnd = to + 1
+        if (!selectionTouches(state, from, markerEnd)) {
+          ranges.push(
+            Decoration.replace({ widget: new EnumNumberWidget(enumCounter) }).range(from, markerEnd)
+          )
+        }
+        return
+      }
+
       if (name === 'Equation') {
         if (selectionTouches(state, from, to)) return false
         const raw = doc.sliceString(from, to)
@@ -380,15 +449,60 @@ function buildTypstDecorations(state: EditorState): DecorationSet {
       }
 
       if (name === 'Ref') {
-        if (!selectionTouches(state, from, to)) {
-          ranges.push(Decoration.mark({ class: 'wx-ref-chip' }).range(from, to))
+        const raw = doc.sliceString(from, to)
+        const key = raw.startsWith('@') ? raw.slice(1) : raw
+        const cursorOutside = !selectionTouches(state, from, to)
+        const citation = getCitationByKey(key)
+        if (citation) {
+          const display = formatCitationAuthorYear(citation)
+          const tooltip = formatCitationTooltip(citation)
+          if (cursorOutside) {
+            ranges.push(
+              Decoration.replace({
+                widget: new InlineTextWidget(display, 'wx-badge-cite', from + 1, tooltip),
+              }).range(from, to)
+            )
+          } else {
+            ranges.push(
+              Decoration.mark({
+                class: 'wx-badge-cite',
+                attributes: { title: tooltip },
+              }).range(from, to)
+            )
+          }
+          return false
+        }
+
+        const label = getLabelByKey(key)
+        const tooltip = label
+          ? label.context
+            ? `${label.context} (${label.file}:${label.line})`
+            : `${label.file}:${label.line}`
+          : undefined
+        const innerFrom = raw.startsWith('@') ? from + 1 : from
+        if (innerFrom < to) {
+          ranges.push(
+            Decoration.mark({
+              class: 'wx-badge-ref',
+              attributes: tooltip ? { title: tooltip } : undefined,
+            }).range(innerFrom, to)
+          )
+        }
+        if (cursorOutside && innerFrom > from) {
+          ranges.push(hideRange(from, innerFrom))
         }
         return false
       }
 
       if (name === 'Label') {
-        if (!selectionTouches(state, from, to)) {
-          ranges.push(Decoration.mark({ class: 'wx-label-pill' }).range(from, to))
+        const raw = doc.sliceString(from, to)
+        const hasAngles = raw.startsWith('<') && raw.endsWith('>') && to - from > 2
+        const innerFrom = hasAngles ? from + 1 : from
+        const innerTo = hasAngles ? to - 1 : to
+        ranges.push(Decoration.mark({ class: 'wx-badge-label' }).range(innerFrom, innerTo))
+        if (hasAngles && !selectionTouches(state, from, to)) {
+          ranges.push(hideRange(from, innerFrom))
+          ranges.push(hideRange(innerTo, to))
         }
         return false
       }
@@ -411,18 +525,26 @@ function buildTypstDecorations(state: EditorState): DecorationSet {
 
       if (name === 'FuncCall') {
         const raw = doc.sliceString(from, to)
-        const identNode = node.node.firstChild
+        const identNode = node.node.getChild('Ident')
         const fnName = identNode ? doc.sliceString(identNode.from, identNode.to) : ''
+        const rawNoHash = raw.startsWith('#') ? raw.slice(1) : raw
 
-        // Check preceding `#`
-        const hashFrom = from > 0 && doc.sliceString(from - 1, from) === '#' ? from - 1 : from
+        // `codemirror-typst` includes `#` inside FuncCall when called from markup mode,
+        // or omits `#` when called inside code/args (e.g. `table(...)` inside `#figure(...)`).
+        const hashFrom =
+          raw.startsWith('#')
+            ? from
+            : from > 0 && doc.sliceString(from - 1, from) === '#'
+              ? from - 1
+              : from
 
         if (REVIEW_FN_NAMES.has(fnName)) {
           return
         }
 
         if (fnName === 'underline' || fnName === 'smallcaps' || fnName === 'quote') {
-          const contentBlock = node.node.getChild('Args')?.getChild('ContentBlock')
+          const contentBlock =
+            node.node.getChild('ContentBlock') ?? node.node.getChild('Args')?.getChild('ContentBlock')
           if (contentBlock && contentBlock.to - contentBlock.from >= 2) {
             const innerFrom = contentBlock.from + 1
             const innerTo = contentBlock.to - 1
@@ -434,13 +556,14 @@ function buildTypstDecorations(state: EditorState): DecorationSet {
               ranges.push(hideRange(innerTo, to))
             }
             if (innerFrom < innerTo) {
-              const cls =
-                fnName === 'underline'
-                  ? 'wx-underline'
-                  : fnName === 'smallcaps'
-                    ? 'wx-smallcaps'
-                    : 'wx-quote-inline'
-              ranges.push(Decoration.mark({ class: cls }).range(innerFrom, innerTo))
+              if (fnName === 'quote') {
+                ranges.push(
+                  Decoration.line({ class: 'wx-quote-line' }).range(doc.lineAt(innerFrom).from)
+                )
+              } else {
+                const cls = fnName === 'underline' ? 'wx-underline' : 'wx-smallcaps'
+                ranges.push(Decoration.mark({ class: cls }).range(innerFrom, innerTo))
+              }
             }
           }
           return
@@ -449,8 +572,8 @@ function buildTypstDecorations(state: EditorState): DecorationSet {
         if (fnName === 'footnote') {
           footnoteCount += 1
           if (!selectionTouches(state, hashFrom, to)) {
-            const innerMatch = /\[([\s\S]*)\]$/.exec(raw)
-            const preview = innerMatch ? innerMatch[1].trim() : raw
+            const innerMatch = /\[([\s\S]*)\]$/.exec(rawNoHash)
+            const preview = innerMatch ? innerMatch[1].trim() : rawNoHash
             ranges.push(
               Decoration.replace({
                 widget: new FootnoteBadgeWidget(footnoteCount, preview),
@@ -461,8 +584,22 @@ function buildTypstDecorations(state: EditorState): DecorationSet {
           return
         }
 
+        if (fnName === 'bibliography') {
+          if (!selectionTouches(state, hashFrom, to)) {
+            const isFullLine = doc.lineAt(hashFrom).from === hashFrom && doc.lineAt(to).to === to
+            ranges.push(
+              Decoration.replace({
+                widget: new DividerWidget('References', hashFrom),
+                block: isFullLine,
+              }).range(hashFrom, to)
+            )
+            return false
+          }
+          return
+        }
+
         if (fnName === 'link') {
-          const m = /^link\(\s*"([^"]+)"\s*\)\[([\s\S]*)\]$/.exec(raw)
+          const m = /^link\(\s*"([^"]+)"\s*\)\[([\s\S]*)\]$/.exec(rawNoHash)
           if (m) {
             const href = m[1]
             const openEnd = from + raw.indexOf('[') + 1
@@ -487,7 +624,7 @@ function buildTypstDecorations(state: EditorState): DecorationSet {
         }
 
         if (fnName === 'image') {
-          const imgMatch = /^image\(\s*"([^"]+)"(?:\s*,\s*([^)]*))?\)/.exec(raw)
+          const imgMatch = /^image\(\s*"([^"]+)"(?:\s*,\s*([^)]*))?\)/.exec(rawNoHash)
           if (imgMatch && !selectionTouches(state, hashFrom, to)) {
             const imgPath = imgMatch[1]
             const opts = (imgMatch[2] ?? '').trim()
@@ -500,6 +637,97 @@ function buildTypstDecorations(state: EditorState): DecorationSet {
             )
             return false
           }
+        }
+
+        if (fnName === 'figure') {
+          const openParenIdx = raw.indexOf('(')
+          if (openParenIdx >= 0) {
+            const openEnd = from + openParenIdx + 1
+            const openLine = doc.lineAt(hashFrom)
+            const openAlone =
+              doc.sliceString(openLine.from, hashFrom).trim() === '' &&
+              doc.sliceString(openEnd, openLine.to).trim() === ''
+            if (openAlone && !selectionTouches(state, openLine.from, openLine.to)) {
+              ranges.push(
+                Decoration.replace({ widget: HIDDEN_LINE_WIDGET, block: true }).range(
+                  openLine.from,
+                  openLine.to
+                )
+              )
+            } else if (!selectionTouches(state, hashFrom, openEnd)) {
+              ranges.push(hideRange(hashFrom, openEnd))
+            }
+
+            // Style `caption: [...]` with `.wx-caption` and hide wrapper syntax
+            const capMatch = /\bcaption\s*:\s*\[/.exec(raw)
+            if (capMatch) {
+              const capKeyFrom = from + capMatch.index
+              const capContentFrom = capKeyFrom + capMatch[0].length
+              let depth = 1
+              let capClose = -1
+              for (let i = capContentFrom; i < to; i++) {
+                const ch = doc.sliceString(i, i + 1)
+                if (ch === '\\') {
+                  i += 1
+                  continue
+                }
+                if (ch === '[') depth += 1
+                else if (ch === ']') {
+                  depth -= 1
+                  if (depth === 0) {
+                    capClose = i
+                    break
+                  }
+                }
+              }
+              if (capClose > capContentFrom) {
+                let afterClose = capClose + 1
+                if (doc.sliceString(afterClose, afterClose + 1) === ',') afterClose += 1
+                if (
+                  !selectionTouches(state, capKeyFrom, capContentFrom) &&
+                  !selectionTouches(state, capClose, afterClose)
+                ) {
+                  ranges.push(hideRange(capKeyFrom, capContentFrom))
+                  ranges.push(hideRange(capClose, afterClose))
+                }
+                ranges.push(
+                  Decoration.mark({ class: 'wx-caption' }).range(capContentFrom, capClose)
+                )
+              }
+            }
+
+            // Hide trailing `,` before closing `)` and closing `)` itself
+            const closeParenPos = to - 1
+            if (doc.sliceString(closeParenPos, to) === ')') {
+              // Check for a stray `,` right after inner content (e.g. `),`)
+              const beforeCloseLine = doc.lineAt(closeParenPos)
+              const prevText = doc.sliceString(from, closeParenPos)
+              const trailingComma = /,[ \t]*$/.exec(prevText.trimEnd())
+              if (trailingComma) {
+                const trimmedLen = prevText.trimEnd().length
+                const commaFrom = from + trimmedLen - trailingComma[0].length
+                const commaTo = from + trimmedLen
+                if (!selectionTouches(state, commaFrom, commaTo)) {
+                  ranges.push(hideRange(commaFrom, commaTo))
+                }
+              }
+              const closeAlone =
+                doc.sliceString(beforeCloseLine.from, closeParenPos).trim() === '' &&
+                doc.sliceString(to, beforeCloseLine.to).trim() === ''
+              if (closeAlone && !selectionTouches(state, beforeCloseLine.from, beforeCloseLine.to)) {
+                ranges.push(
+                  Decoration.replace({ widget: HIDDEN_LINE_WIDGET, block: true }).range(
+                    beforeCloseLine.from,
+                    beforeCloseLine.to
+                  )
+                )
+              } else if (!selectionTouches(state, closeParenPos, to)) {
+                ranges.push(hideRange(closeParenPos, to))
+              }
+            }
+          }
+          // Continue descending into child `table(...)` / `image(...)`
+          return
         }
 
         if (fnName === 'table') {
@@ -526,7 +754,8 @@ function buildTypstDecorations(state: EditorState): DecorationSet {
             return false
           }
           const cssClass = roleToCssClass(customRule.role)
-          const contentBlock = node.node.getChild('Args')?.getChild('ContentBlock')
+          const contentBlock =
+            node.node.getChild('ContentBlock') ?? node.node.getChild('Args')?.getChild('ContentBlock')
           if (cssClass && contentBlock && contentBlock.to - contentBlock.from >= 2) {
             const innerFrom = contentBlock.from + 1
             const innerTo = contentBlock.to - 1
@@ -575,6 +804,7 @@ const typstDecorationsField = StateField.define<DecorationSet>({
       tr.effects.some(
         (e) =>
           e.is(setStyleRulesEffect) ||
+          e.is(setCompletionsVersionEffect) ||
           e.is(setMarkupViewEffect) ||
           e.is(setCommentRailEffect)
       )
