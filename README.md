@@ -2,10 +2,10 @@
   <img src="media/icon.png" alt="WriTeX logo" width="96" height="96" />
 </p>
 
-<h1 align="center">WriTeX — Visual LaTeX Editor for VS Code</h1>
+<h1 align="center">WriTeX — Visual LaTeX &amp; Typst Editor for VS Code</h1>
 
 <p align="center">
-  A free, open-source <strong>WYSIWYG / visual LaTeX editor</strong> for <strong>VS Code</strong> and <strong>VSCodium</strong> — a local-first, serverless <strong>Overleaf alternative</strong> with Word-style margin comments, Git workflows, and encrypted P2P live collaboration.
+  A free, open-source <strong>WYSIWYG / visual LaTeX &amp; Typst editor</strong> for <strong>VS Code</strong> and <strong>VSCodium</strong> — a local-first, serverless <strong>Overleaf alternative</strong> with Word-style margin comments, Git workflows, and encrypted P2P live collaboration.
 </p>
 
 <p align="center">
@@ -55,9 +55,9 @@ WriTeX is not meant to replace every writing tool. Each approach comes with real
 ## Requirements
 
 - **VS Code** or **VSCodium** (1.95 or newer; also tested on Antigravity).
-- **A TeX distribution** (such as TeX Live, MacTeX, or MiKTeX) to compile PDFs.
-- **LaTeX Workshop** (recommended) to build and view PDFs. WriTeX pairs with LaTeX Workshop and does not bundle its own PDF viewer.
-- **Zotero + Better BibTeX** (optional) to insert citations from your Zotero library.
+- **For LaTeX (`.tex`):** A TeX distribution (TeX Live, MacTeX, or MiKTeX) to compile PDFs, plus **LaTeX Workshop** (recommended) for building and viewing PDFs.
+- **For Typst (`.typ`):** **`typst` CLI (`0.15.0+`)** (e.g. `brew install typst`) or the **Tinymist** extension to compile PDFs. Typst `0.15.0+` is required for `@preview/zebra-mark` comments and tracked changes.
+- **Zotero + Better BibTeX** (optional) to insert citations from your Zotero library (`\cite{key}` in LaTeX, `@key` in Typst).
 - **Tailscale** or **`cloudflared`** (optional) to share Live Sessions with remote co-authors over the internet.
 
 ### LaTeX Packages Used by WriTeX
@@ -89,17 +89,17 @@ codium --install-extension writex.writex
 Or install from the terminal:
 
 ```bash
-code --install-extension writex-0.5.3.vsix
+code --install-extension writex-0.6.0.vsix
 ```
 
 ## Quick Start
 
-1. Open any `.tex` file in VS Code or VSCodium.
+1. Open any `.tex` or `.typ` file in VS Code or VSCodium.
 2. Click the **eye icon** in the editor title bar (or press `Cmd+Alt+E` / `Ctrl+Alt+E`) to open the WriTeX visual editor.
-3. If the file is empty, pick a starter template (Article, APA 7, Beamer, or Letter) from the top strip.
-4. Click **PDF** in the toolbar (or press `Cmd+Alt+B` / `Ctrl+Alt+B`) to compile with LaTeX Workshop.
+3. If the file is empty, pick a starter template (Article, APA 7, Beamer, or Letter for LaTeX; Article, Report, Slides, or Letter for Typst) from the top strip.
+4. Click **PDF** in the toolbar (or press `Cmd+Alt+B` / `Ctrl+Alt+B`) to compile locally (`latexmk` / LaTeX Workshop for `.tex`, `typst compile` / Tinymist for `.typ`).
 
-Switch back to raw LaTeX source at any time with the **Source** button or `Cmd+Alt+E` / `Ctrl+Alt+E`. Your `.tex` file stays 100% lossless.
+Switch back to raw source at any time with the **Source** button or `Cmd+Alt+E` / `Ctrl+Alt+E`. Your `.tex` and `.typ` files stay 100% lossless.
 
 ## Features
 
@@ -121,14 +121,24 @@ Switch back to raw LaTeX source at any time with the **Source** button or `Cmd+A
 - **Cross-Reference and Label picker (`#`):** Pick any `\label` in your project to insert `\ref` or `\eqref` without typos. Add new `\label` anchors in one click from the same menu.
 - **Zotero integration:** Press `Cmd+Alt+C` / `Ctrl+Alt+C` to pick citations from Zotero (Better BibTeX). WriTeX inserts `\cite{...}` and updates your `.bib` file.
 
+### First-Class Typst (`.typ`) Support
+
+WriTeX uses a multi-dialect architecture so `.typ` manuscripts get the same Word-like visual experience as `.tex`:
+
+- **Visual canvas:** Renders headings (`=`–`====`), `*bold*`, `_italic_`, `` `code` ``, `#underline[]`, `#smallcaps[]`, bullet & auto-numbered lists (`-`, `+`), `#quote[]`, `#footnote[]` badges, `#link()`, `#image()`, `#figure()` captions, `#bibliography()` dividers, `<label>` / `@ref` / `@cite` pills, and a collapsible **Document Preamble** pill for `#import`/`#set`/`#show`/`#let` rules.
+- **Offline KaTeX math & editable `#table(...)`:** Translates Typst `$ ... $` equations to KaTeX offline and lets you edit `#table(...)` cells directly in place.
+- **Tracked changes & margin comments:** Powered by `@preview/zebra-mark:0.1.0` (`#add`, `#del`, `#replace`, `#comment(by: "...", on: [...])[...]`) — requires Typst `0.15.0+`.
+- **Page Setup, Zotero, PDF build & P2P Live Collaboration:** Supports `#set page/text/par/footnote`, `@key` Zotero citations, local `typst compile` (with Tinymist fallback), and encrypted P2P Live Sessions in VS Code and the browser.
+- **Extensible Typst visual grammar:** Drop a `.writex/*.json` rule pack with `"dialect": "typst"` to style custom `#functions` on the canvas.
+
 ### Collaboration (Git + Comments + Live Sessions)
 
 - **Margin comments (Word-style):** Highlight text and add comments in the right margin. Edit comments in place, add replies, delete replies, or resolve threads with `✓`.
-- **Tracked changes (Suggest mode):** Turn on **Suggest** to record insertions, deletions, and replacements using the standard LaTeX `changes` package (`\added`, `\deleted`, `\replaced`, `\comment`, `\highlight`).
+- **Tracked changes (Suggest mode):** Turn on **Suggest** to record insertions, deletions, and replacements using the standard LaTeX `changes` package (`\added`, `\deleted`, `\replaced`, `\comment`, `\highlight`) or Typst `@preview/zebra-mark` (`#add`, `#del`, `#replace`, `#comment`).
 - **Markup views:** Switch between **All markup**, **Simple markup**, and **No markup** from the top bar.
-- **Git-ready author identity:** WriTeX reads your name from `writex.review.authorName`, then `git config user.name`, then your system username. Everything saves as standard LaTeX so Git diffs stay clean.
+- **Git-ready author identity:** WriTeX reads your name from `writex.review.authorName`, then `git config user.name`, then your system username. Everything saves as standard LaTeX or Typst so Git diffs stay clean.
 - **Host-led Live Sessions (P2P):** Click **Live** in the top bar (or **Collaborate → Start Live Session** in the sidebar) to co-edit in real time with no central server:
-  - **File or Folder sharing:** Share one `.tex` file or a whole Folder (allowlisted `.tex`, `.bib`, `.sty`, `.cls`, `.bst` files and read-only figures; dotfiles, scripts, and external symlinks are never shared).
+  - **File or Folder sharing:** Share one `.tex` / `.typ` file or a whole Folder (allowlisted `.tex`, `.typ`, `.bib`, `.sty`, `.cls`, `.bst` files and read-only figures; dotfiles, scripts, and external symlinks are never shared).
   - **VS Code or Browser Guests:** Co-authors can join inside VS Code/VSCodium or directly in a web browser with zero installation, keeping Word-style margin comments, colored live cursors, custom grammar rules, and a collapsible Folder file switcher.
   - **Private or Public links:** Host on **This computer only (`127.0.0.1`)**, auto-detected **Tailscale (`100.x.y.z`)**, **Local Wi-Fi / LAN**, **Tailscale Funnel** (`*.ts.net` HTTPS), or **Cloudflare Quick Tunnel** (`cloudflared`).
   - **Security & Git attribution:** Every session uses hybrid post-quantum E2E encryption (`X25519 + ML-KEM-768 + AES-256-GCM`), a Host Admit/Deny gate, server-enforced **Suggest Only** mode, a pre-compile LaTeX safety check across all shared files, and `.writex/collaborators.json` with ready-to-copy `Co-authored-by:` Git trailers at session end. See [docs/live-collaboration.md](docs/live-collaboration.md) for the full guide.
