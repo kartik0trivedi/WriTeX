@@ -2,6 +2,7 @@ import * as vscode from 'vscode'
 import { openSourceEditor, openVisualEditor, toggleEditor } from './host/editorToggle'
 import { buildPdf, setLiveSessionSafetyHook, viewPdf } from './host/latexBridge'
 import { LiveSessionManager } from './host/liveSessionManager'
+import { syncCanvasToPdf, syncPdfToCanvas } from './host/pdfSync'
 import { createNewDocumentFromTemplate } from './host/templates'
 import { WritexSidebarProvider } from './host/sidebar'
 import { TexEditorProvider } from './host/texProvider'
@@ -34,6 +35,8 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('writex.openSource', openSourceEditor),
     vscode.commands.registerCommand('writex.buildPdf', buildPdf),
     vscode.commands.registerCommand('writex.viewPdf', viewPdf),
+    vscode.commands.registerCommand('writex.syncToPdf', syncCanvasToPdf),
+    vscode.commands.registerCommand('writex.syncFromPdf', syncPdfToCanvas),
     vscode.commands.registerCommand('writex.newDocument', createNewDocumentFromTemplate),
     vscode.commands.registerCommand('writex.startLiveSession', () => liveSessions.startHosting()),
     vscode.commands.registerCommand('writex.joinLiveSession', () => liveSessions.joinSession()),

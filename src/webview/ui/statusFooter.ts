@@ -1,21 +1,42 @@
 import type { EditorView } from '@codemirror/view'
 import { countLatexWords } from '../../shared/buildErrors'
 import { formatPageSetupSummary, parsePageSetup } from '../../shared/pageSetup'
+import { parseTypstPageSetup } from '../../shared/typstPageSetup'
+import { getFormattingDialect } from './floatingToolbar'
 
 export class StatusFooterController {
   private readonly wordsEl: HTMLSpanElement
+  private readonly twBtn: HTMLButtonElement
   private readonly pageBtn: HTMLButtonElement
   private timer: number | undefined
 
   constructor(
     container: HTMLElement,
     private readonly view: EditorView,
-    onOpenPageSetup: () => void
+    onOpenPageSetup: () => void,
+    onToggleTypewriter?: () => boolean,
+    initialTypewriter = false
   ) {
     container.textContent = ''
 
     this.wordsEl = document.createElement('span')
     this.wordsEl.className = 'wx-footer-words'
+
+    const right = document.createElement('span')
+    right.className = 'wx-footer-right'
+
+    this.twBtn = document.createElement('button')
+    this.twBtn.type = 'button'
+    this.twBtn.className = `wx-footer-page-btn wx-footer-tw-btn${initialTypewriter ? ' active' : ''}`
+    this.twBtn.textContent = 'Typewriter'
+    this.twBtn.title = 'Toggle Typewriter Mode (keeps active line vertically centered while typing)'
+    this.twBtn.setAttribute('aria-pressed', initialTypewriter ? 'true' : 'false')
+    this.twBtn.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      if (!onToggleTypewriter) return
+      const next = onToggleTypewriter()
+      this.setTypewriterActive(next)
+    })
 
     this.pageBtn = document.createElement('button')
     this.pageBtn.type = 'button'
@@ -26,8 +47,14 @@ export class StatusFooterController {
       onOpenPageSetup()
     })
 
-    container.append(this.wordsEl, this.pageBtn)
+    right.append(this.twBtn, this.pageBtn)
+    container.append(this.wordsEl, right)
     this.updateNow()
+  }
+
+  setTypewriterActive(active: boolean): void {
+    this.twBtn.classList.toggle('active', active)
+    this.twBtn.setAttribute('aria-pressed', active ? 'true' : 'false')
   }
 
   scheduleUpdate(): void {
@@ -47,7 +74,8 @@ export class StatusFooterController {
     this.wordsEl.textContent =
       words === 1 ? '1 word' : `${words.toLocaleString()} words · ~${minutes} min read`
 
-    const setup = parsePageSetup(docText)
+    const setup =
+      getFormattingDialect() === 'typst' ? parseTypstPageSetup(docText) : parsePageSetup(docText)
     this.pageBtn.textContent = formatPageSetupSummary(setup)
   }
 }

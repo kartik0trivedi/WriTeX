@@ -40,6 +40,17 @@ import {
   setFormattingDialect,
 } from './ui/floatingToolbar'
 import { OutlineController } from './ui/outlineSidebar'
+import {
+  getGitDiffState,
+  gitDiffOverlay,
+  setGitDiffBaseEffect,
+} from './ui/gitDiffOverlay'
+import {
+  dispatchWithScrollAnchor,
+  isTypewriterOn,
+  setTypewriterEffect,
+  typewriterMode,
+} from './ui/scrollAnchor'
 import { StarterStripController } from './ui/starterStrip'
 import { StatusFooterController } from './ui/statusFooter'
 import { mountTopToolbar } from './ui/topToolbar'
@@ -98,6 +109,7 @@ function scheduleCompletionRefresh(): void {
 function sendLayoutReport(): void {
   if (!editorView) return
   const state = editorView.state
+  const gitDiffState = getGitDiffState(state)
   vscode.postMessage({
     type: 'layoutReport',
     report: {
@@ -107,6 +119,9 @@ function sendLayoutReport(): void {
       cursor: state.selection.main.head,
       review: activeDialect.shared.scanReviewMarks(state.doc.toString()),
       suggesting: getSuggestState(state).on,
+      gitDiff: gitDiffState
+        ? { ref: gitDiffState.ref, hunks: gitDiffState.hunks }
+        : undefined,
     },
   })
 }
@@ -186,8 +201,17 @@ function applySettings(settings: EditorSettings): void {
   )
   if (editorView) {
     editorView.dispatch({
-      effects: lineNumbersCompartment.reconfigure(settings.showLineNumbers ? lineNumbers() : []),
+      effects: [
+        lineNumbersCompartment.reconfigure(settings.showLineNumbers ? lineNumbers() : []),
+        ...(typeof settings.typewriterMode === 'boolean'
+          ? [setTypewriterEffect.of(settings.typewriterMode)]
+          : []),
+      ],
     })
+    if (typeof settings.typewriterMode === 'boolean') {
+      statusFooter?.setTypewriterActive(settings.typewriterMode)
+      topToolbarHandle?.setTypewriterActive(settings.typewriterMode)
+    }
   }
   topToolbarHandle?.setCapabilities(settings.capabilities)
 }
@@ -250,6 +274,8 @@ function mountEditor(
       activeDialect.autocompleteExtension(),
       activeDialect.suggestModeExtension(),
       commentRail(),
+      typewriterMode(),
+      gitDiffOverlay(),
       floatingToolbarExtension(),
       formattingKeymap,
       keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
@@ -348,10 +374,34 @@ function mountEditor(
   const starterEl = document.getElementById('writex-starter')
   starterStrip = starterEl ? new StarterStripController(starterEl, editorView, activeDialect.id) : null
 
+  const savedState = (vscode.getState() as Record<string, unknown> | undefined) ?? {}
+  const initialTw =
+    typeof savedState.typewriter === 'boolean'
+      ? savedState.typewriter
+      : Boolean(settings.typewriterMode)
+  if (initialTw) {
+    editorView.dispatch({ effects: setTypewriterEffect.of(true) })
+  }
+
+  const toggleTypewriter = (): boolean => {
+    if (!editorView) return false
+    const next = !isTypewriterOn(editorView.state)
+    editorView.dispatch({ effects: setTypewriterEffect.of(next) })
+    statusFooter?.setTypewriterActive(next)
+    topToolbarHandle?.setTypewriterActive(next)
+    vscode.setState({
+      ...((vscode.getState() as Record<string, unknown> | undefined) ?? {}),
+      typewriter: next,
+    })
+    return next
+  }
+
   const topbar = document.getElementById('writex-topbar')
   topToolbarHandle = topbar
     ? mountTopToolbar(topbar, editorView, {
         onToggleOutline: () => outlineController?.toggle() ?? false,
+        onToggleTypewriter: toggleTypewriter,
+        isTypewriterEnabled: () => (editorView ? isTypewriterOn(editorView.state) : initialTw),
         onToggleMarkers: () => {
           if (!editorView) return false
           const current = getMarkerState(editorView.state)
@@ -383,9 +433,15 @@ function mountEditor(
 
   const footerEl = document.getElementById('writex-footer')
   statusFooter = footerEl
-    ? new StatusFooterController(footerEl, editorView, () => {
-        topToolbarHandle?.openPageSetup()
-      })
+    ? new StatusFooterController(
+        footerEl,
+        editorView,
+        () => {
+          topToolbarHandle?.openPageSetup()
+        },
+        toggleTypewriter,
+        initialTw
+      )
     : null
 }
 
@@ -431,8 +487,10 @@ window.addEventListener('message', (event: MessageEvent<HostToWebviewMessage>) =
 
       applyingExternal = true
       try {
-        editorView.dispatch({
-          changes: { from: prefix, to: oldEnd, insert: message.text.slice(prefix, newEnd) },
+        dispatchWithScrollAnchor(editorView, {
+          from: prefix,
+          to: oldEnd,
+          insert: message.text.slice(prefix, newEnd),
         })
       } finally {
         applyingExternal = false
@@ -580,6 +638,18 @@ window.addEventListener('message', (event: MessageEvent<HostToWebviewMessage>) =
     case 'removeRemoteCursor': {
       if (editorView) {
         editorView.dispatch({ effects: removeRemoteCursorEffect.of(message.peerId) })
+      }
+      break
+    }
+
+    case 'gitDiffBase': {
+      if (editorView) {
+        editorView.dispatch({
+          effects: setGitDiffBaseEffect.of(
+            message.ref ? { ref: message.ref, baseText: message.baseText ?? '' } : null
+          ),
+        })
+        sendLayoutReport()
       }
       break
     }

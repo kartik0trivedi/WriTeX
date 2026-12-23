@@ -9,6 +9,7 @@ import { reviewSetupChanges } from '../shared/review'
 import { TYPST_REVIEW_PREAMBLE, hasTypstReviewSetup } from '../shared/typstReview'
 import type {
   HostToSidebarMessage,
+  SidebarGitRefs,
   SidebarGrammarSource,
   SidebarProject,
   SidebarToHostMessage,
@@ -17,6 +18,7 @@ import type {
 import type { CommandVisualRole } from '../shared/styleRules'
 import { reviewAuthor } from './baseTextProvider'
 import { TEX_VIEW_TYPE, viewTypeForUri } from './editorToggle'
+import { listGitRefs, readGitFileAtRef } from './gitDiffService'
 import {
   type ProjectData,
   collectProject,
@@ -93,6 +95,7 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
   private project: ProjectData | null = null
   private projectTimer: NodeJS.Timeout | undefined
   private zotero: ZoteroStatus = 'unknown'
+  private gitRefs: SidebarGitRefs = { inRepo: false, refs: [], activeRef: null }
   /** Offsets to reveal once a just-opened editor has loaded, keyed by file path. */
   private readonly pendingReveal = new Map<string, number>()
   private readonly grammarChangedEmitter = new vscode.EventEmitter<void>()
@@ -255,7 +258,11 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
     const entry = this.panels.get(panel)
     if (entry?.document) {
       void this.refreshGrammar()
+      void this.refreshGitRefs(entry.document)
       this.scheduleProjectRefresh(0)
+    } else {
+      this.gitRefs = { inRepo: false, refs: [], activeRef: null }
+      this.post({ type: 'gitRefs', git: this.gitRefs })
     }
   }
 
@@ -587,6 +594,17 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
       project: entry && entry.document ? (this.project?.sidebar ?? null) : null,
     })
     this.post({ type: 'zotero', status: this.zotero })
+    this.post({ type: 'gitRefs', git: this.gitRefs })
+  }
+
+  private async refreshGitRefs(document: vscode.TextDocument): Promise<void> {
+    const res = await listGitRefs(document.uri)
+    this.gitRefs = {
+      inRepo: res.inRepo,
+      refs: res.refs,
+      activeRef: res.inRepo ? this.gitRefs.activeRef : null,
+    }
+    this.post({ type: 'gitRefs', git: this.gitRefs })
   }
 
   private async refreshGrammar(): Promise<void> {
@@ -625,15 +643,20 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
   private async handleSidebarMessage(message: SidebarToHostMessage): Promise<void> {
     const panel = this.active
     switch (message.type) {
-      case 'ready':
+      case 'ready': {
         this.pushState()
         this.post({ type: 'liveState', state: this.liveState })
         void this.checkZotero()
         await this.refreshGrammar()
+        const activeEntry = panel ? this.panels.get(panel) : undefined
+        if (activeEntry?.document) {
+          void this.refreshGitRefs(activeEntry.document)
+        }
         if (panel) {
           void panel.webview.postMessage({ type: 'requestLayoutReport' } satisfies HostToWebviewMessage)
         }
         return
+      }
 
       case 'reveal':
         if (!panel) return
@@ -711,6 +734,34 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
           void panel.webview.postMessage({ type: 'setSuggesting', on: message.on } satisfies HostToWebviewMessage)
         }
         return
+
+      case 'setGitDiffRef': {
+        this.gitRefs = { ...this.gitRefs, activeRef: message.ref }
+        this.post({ type: 'gitRefs', git: this.gitRefs })
+        if (!panel) return
+        const activeEntry = this.panels.get(panel)
+        if (!activeEntry?.document) return
+        if (!message.ref) {
+          void panel.webview.postMessage({
+            type: 'gitDiffBase',
+            ref: null,
+          } satisfies HostToWebviewMessage)
+          return
+        }
+        const loaded = await readGitFileAtRef(activeEntry.document.uri, message.ref)
+        if (!loaded.ok) {
+          void vscode.window.showWarningMessage(`WriTeX Git Diff: ${loaded.error}`)
+          this.gitRefs = { ...this.gitRefs, activeRef: null }
+          this.post({ type: 'gitRefs', git: this.gitRefs })
+          return
+        }
+        void panel.webview.postMessage({
+          type: 'gitDiffBase',
+          ref: message.ref,
+          baseText: loaded.text,
+        } satisfies HostToWebviewMessage)
+        return
+      }
 
       case 'liveAction':
         this.liveActionHandler?.(message.action, message.peerId, message.file)

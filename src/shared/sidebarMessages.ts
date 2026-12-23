@@ -39,6 +39,12 @@ export interface SidebarProject {
 
 export type ZoteroStatus = 'unknown' | 'ready' | 'offline'
 
+export interface SidebarGitRefs {
+  inRepo: boolean
+  refs: Array<{ ref: string; label: string }>
+  activeRef: string | null
+}
+
 export interface SidebarEditorState {
   fileName: string
   dialect?: DocumentDialect
@@ -63,6 +69,7 @@ export type HostToSidebarMessage =
   | { type: 'project'; project: SidebarProject | null }
   | { type: 'zotero'; status: ZoteroStatus; busy?: boolean }
   | { type: 'liveState'; state: LiveSessionState }
+  | { type: 'gitRefs'; git: SidebarGitRefs }
 
 export type SidebarToHostMessage =
   | { type: 'ready' }
@@ -80,6 +87,7 @@ export type SidebarToHostMessage =
   | { type: 'fetchCitations'; keys: string[] }
   | { type: 'checkZotero' }
   | { type: 'setSuggesting'; on: boolean }
+  | { type: 'setGitDiffRef'; ref: string | null }
   | {
       type: 'liveAction'
       action: 'start' | 'join' | 'stop' | 'copyJoinCode' | 'kick' | 'switchFile'

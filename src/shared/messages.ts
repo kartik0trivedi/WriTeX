@@ -1,3 +1,4 @@
+import type { GitDiffHunk } from './gitVisualDiff'
 import type { LayoutScan, MarkerState } from './layout'
 import type { ReviewMark } from './review'
 import type { StyleRulePack } from './styleRules'
@@ -20,6 +21,8 @@ export interface EditorSettings {
   pageMaxWidth: number
   showLineNumbers: boolean
   showToolbar: boolean
+  /** Keep the active editing line centered vertically while typing (opt-in). */
+  typewriterMode?: boolean
   /** Author used for review marks (`changes` package id and display name). */
   reviewAuthor: { id: string; name: string }
   /** Optional host capabilities (all default to `true` in local VS Code). */
@@ -74,6 +77,8 @@ export interface LayoutReport {
   review: ReviewMark[]
   /** True while suggest mode (track changes) is on in this editor. */
   suggesting: boolean
+  /** Active visual Git diff overlay summary, if enabled. */
+  gitDiff?: { ref: string; hunks: GitDiffHunk[] }
 }
 
 export interface LiveSessionPeer {
@@ -173,6 +178,7 @@ export type HostToWebviewMessage =
       file?: string
     }
   | { type: 'removeRemoteCursor'; peerId: string }
+  | { type: 'gitDiffBase'; ref: string | null; baseText?: string }
 
 export type WebviewToHostMessage =
   | { type: 'ready' }
@@ -183,7 +189,7 @@ export type WebviewToHostMessage =
   | { type: 'insertImage'; requestId: string; fileName: string; base64: string }
   | { type: 'pickImage'; requestId: string }
   | { type: 'openLink'; url: string }
-  | { type: 'runCommand'; command: 'toggleSource' | 'buildPdf' | 'viewPdf' }
+  | { type: 'runCommand'; command: 'toggleSource' | 'buildPdf' | 'viewPdf' | 'syncToPdf' }
   | { type: 'layoutReport'; report: LayoutReport }
   | { type: 'markersChanged'; state: MarkerState }
   | { type: 'openInclude'; command: string; target: string }

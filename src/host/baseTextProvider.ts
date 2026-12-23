@@ -19,6 +19,7 @@ import {
 } from '../shared/textDiff'
 import { initialsOf } from '../shared/review'
 import { getStoredSelection, setStoredSelection } from './editorToggle'
+import { registerPdfSyncPanel } from './pdfSync'
 
 const gitAuthorCache = new Map<string, string>()
 const gitEmailCache = new Map<string, string>()
@@ -75,7 +76,16 @@ export function readWritexSettings(uri?: vscode.Uri): EditorSettings {
   const pageMaxWidth = config.get<number>('pageMaxWidth', 780)
   const showLineNumbers = config.get<boolean>('showLineNumbers', false)
   const showToolbar = config.get<boolean>('showToolbar', true)
-  return { dialect, fontFamily, pageMaxWidth, showLineNumbers, showToolbar, reviewAuthor: reviewAuthor(uri) }
+  const typewriterMode = config.get<boolean>('typewriterMode', false)
+  return {
+    dialect,
+    fontFamily,
+    pageMaxWidth,
+    showLineNumbers,
+    showToolbar,
+    typewriterMode,
+    reviewAuthor: reviewAuthor(uri),
+  }
 }
 
 export function buildEditorWebviewHtml(extensionUri: vscode.Uri, webview: vscode.Webview): string {
@@ -224,6 +234,8 @@ export abstract class BaseTextEditorProvider implements vscode.CustomTextEditorP
             void vscode.commands.executeCommand('writex.buildPdf', document.uri)
           } else if (message.command === 'viewPdf') {
             void vscode.commands.executeCommand('writex.viewPdf', document.uri)
+          } else if (message.command === 'syncToPdf') {
+            void vscode.commands.executeCommand('writex.syncToPdf', document.uri)
           }
           break
         case 'layoutReport':
@@ -260,10 +272,13 @@ export abstract class BaseTextEditorProvider implements vscode.CustomTextEditorP
       })
     })
 
+    const pdfSyncDisposable = registerPdfSyncPanel(panel, document)
+
     panel.onDidDispose(() => {
       messageDisposable.dispose()
       docChangeDisposable.dispose()
       configDisposable.dispose()
+      pdfSyncDisposable.dispose()
     })
   }
 

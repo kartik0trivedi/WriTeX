@@ -26,8 +26,10 @@ import {
 } from '../shared/layout'
 import type { GrammarGap, LayoutReport, LiveSessionState, TextChange } from '../shared/messages'
 import { type ReviewMark, acceptMark, rejectMark, resolveAll } from '../shared/review'
+import { type GitDiffHunk, revertHunkChange } from '../shared/gitVisualDiff'
 import type {
   HostToSidebarMessage,
+  SidebarGitRefs,
   SidebarGrammarSource,
   SidebarProject,
   SidebarProjectNode,
@@ -76,6 +78,7 @@ const ui: UiState = {
 }
 
 let liveState: LiveSessionState = { mode: 'idle' }
+let gitInfo: SidebarGitRefs = { inRepo: false, refs: [], activeRef: null }
 
 let fileName: string | null = null
 let isGuestEditor = false
@@ -1256,6 +1259,9 @@ window.addEventListener('message', (event: MessageEvent<HostToSidebarMessage>) =
     case 'liveState':
       liveState = message.state
       break
+    case 'gitRefs':
+      gitInfo = message.git
+      break
   }
   render()
 })
@@ -1507,49 +1513,139 @@ function renderReview(): HTMLElement {
         'No suggestions or comments. Turn on Suggest edits, or select text and choose Comment.'
       )
     )
-    return body
-  }
-
-  body.append(
-    h(
-      'div',
-      { class: 'wx-row' },
-      h('span', { class: 'wx-grow wx-dim' }, `${suggestions.length} suggestion${suggestions.length === 1 ? '' : 's'} · ${notes.length} comment${notes.length === 1 ? '' : 's'}`),
-      !suggestLocked && suggestions.length ? link('Accept all', () => edit(resolveAll(suggestions, true))) : null,
-      !suggestLocked && suggestions.length ? link('Reject all', () => edit(resolveAll(suggestions, false))) : null
-    )
-  )
-
-  const list = h('div', { class: 'wx-list' })
-  for (const mark of marks) {
-    const isNote = mark.kind === 'comment' || mark.kind === 'highlight'
-    list.append(
+  } else {
+    body.append(
       h(
         'div',
-        { class: `wx-review wx-rv-${mark.kind}`, role: 'listitem' },
-        h(
-          'button',
-          {
-            class: 'wx-review-main',
-            title: `${mark.kind} by ${mark.author ?? 'unknown'} — line ${mark.line}`,
-            onClick: () => send({ type: 'reveal', from: mark.from }),
-          },
-          h('span', { class: 'wx-review-glyph', 'aria-hidden': 'true' }, REVIEW_GLYPH[mark.kind]),
-          h('span', { class: 'wx-author' }, mark.author ?? '?'),
-          h('span', { class: 'wx-grow wx-review-text' }, reviewSnippet(mark)),
-          h('span', { class: 'wx-dim wx-num' }, `L${mark.line}`)
-        ),
-        suggestLocked
-          ? null
-          : isNote
-            ? h('button', { class: 'wx-icon-btn', title: 'Resolve (remove the comment)', 'aria-label': 'Resolve comment', onClick: () => edit([acceptMark(mark)]) }, '✓')
-            : h('button', { class: 'wx-icon-btn wx-ok', title: 'Accept', 'aria-label': 'Accept change', onClick: () => edit([acceptMark(mark)]) }, '✓'),
-        suggestLocked || isNote
-          ? null
-          : h('button', { class: 'wx-icon-btn wx-no', title: 'Reject', 'aria-label': 'Reject change', onClick: () => edit([rejectMark(mark)]) }, '✕')
+        { class: 'wx-row' },
+        h('span', { class: 'wx-grow wx-dim' }, `${suggestions.length} suggestion${suggestions.length === 1 ? '' : 's'} · ${notes.length} comment${notes.length === 1 ? '' : 's'}`),
+        !suggestLocked && suggestions.length ? link('Accept all', () => edit(resolveAll(suggestions, true))) : null,
+        !suggestLocked && suggestions.length ? link('Reject all', () => edit(resolveAll(suggestions, false))) : null
       )
     )
+
+    const list = h('div', { class: 'wx-list' })
+    for (const mark of marks) {
+      const isNote = mark.kind === 'comment' || mark.kind === 'highlight'
+      list.append(
+        h(
+          'div',
+          { class: `wx-review wx-rv-${mark.kind}`, role: 'listitem' },
+          h(
+            'button',
+            {
+              class: 'wx-review-main',
+              title: `${mark.kind} by ${mark.author ?? 'unknown'} — line ${mark.line}`,
+              onClick: () => send({ type: 'reveal', from: mark.from }),
+            },
+            h('span', { class: 'wx-review-glyph', 'aria-hidden': 'true' }, REVIEW_GLYPH[mark.kind]),
+            h('span', { class: 'wx-author' }, mark.author ?? '?'),
+            h('span', { class: 'wx-grow wx-review-text' }, reviewSnippet(mark)),
+            h('span', { class: 'wx-dim wx-num' }, `L${mark.line}`)
+          ),
+          suggestLocked
+            ? null
+            : isNote
+              ? h('button', { class: 'wx-icon-btn', title: 'Resolve (remove the comment)', 'aria-label': 'Resolve comment', onClick: () => edit([acceptMark(mark)]) }, '✓')
+              : h('button', { class: 'wx-icon-btn wx-ok', title: 'Accept', 'aria-label': 'Accept change', onClick: () => edit([acceptMark(mark)]) }, '✓'),
+          suggestLocked || isNote
+            ? null
+            : h('button', { class: 'wx-icon-btn wx-no', title: 'Reject', 'aria-label': 'Reject change', onClick: () => edit([rejectMark(mark)]) }, '✕')
+        )
+      )
+    }
+    body.append(list)
   }
-  body.append(list)
+
+  // Git-Native Visual Review (read-only inline diff overlay, zero source markup)
+  if (!isGuestEditor && gitInfo.inRepo) {
+    const activeRef = report.gitDiff?.ref ?? gitInfo.activeRef ?? ''
+    body.append(
+      h(
+        'div',
+        { class: 'wx-row wx-subhead', style: 'margin-top: 8px;' },
+        h('span', { class: 'wx-grow' }, 'Git visual diff'),
+        h(
+          'select',
+          {
+            class: 'wx-select',
+            'aria-label': 'Compare with Git ref',
+            onChange: (e: Event) => {
+              const val = (e.target as HTMLSelectElement).value
+              send({ type: 'setGitDiffRef', ref: val || null })
+            },
+          },
+          h('option', { value: '', selected: activeRef === '' }, 'Off'),
+          ...gitInfo.refs.map((r) =>
+            h('option', { value: r.ref, selected: r.ref === activeRef }, r.label)
+          )
+        )
+      )
+    )
+
+    if (report.gitDiff) {
+      const hunks = report.gitDiff.hunks
+      if (hunks.length === 0) {
+        body.append(h('p', { class: 'wx-note' }, `No changes compared to ${report.gitDiff.ref}.`))
+      } else {
+        body.append(
+          h(
+            'div',
+            { class: 'wx-row' },
+            h(
+              'span',
+              { class: 'wx-grow wx-dim' },
+              `${hunks.length} change${hunks.length === 1 ? '' : 's'} vs ${report.gitDiff.ref}`
+            )
+          )
+        )
+        const hunkList = h('div', { class: 'wx-list' })
+        for (const hunk of hunks) {
+          const snippet = formatGitHunkSnippet(hunk)
+          hunkList.append(
+            h(
+              'div',
+              { class: 'wx-review wx-rv-replaced', role: 'listitem' },
+              h(
+                'button',
+                {
+                  class: 'wx-review-main',
+                  title: `Line ${hunk.line} — click to jump`,
+                  onClick: () => send({ type: 'reveal', from: hunk.curFrom }),
+                },
+                h('span', { class: 'wx-review-glyph', 'aria-hidden': 'true' }, '±'),
+                h('span', { class: 'wx-grow wx-review-text' }, snippet),
+                h('span', { class: 'wx-dim wx-num' }, `L${hunk.line}`)
+              ),
+              h(
+                'button',
+                {
+                  class: 'wx-icon-btn wx-no',
+                  title: `Revert change back to ${report.gitDiff.ref}`,
+                  'aria-label': 'Revert change',
+                  onClick: () => edit([revertHunkChange(hunk)]),
+                },
+                '↺'
+              )
+            )
+          )
+        }
+        body.append(hunkList)
+      }
+    }
+  }
+
   return body
+}
+
+function formatGitHunkSnippet(hunk: GitDiffHunk): string {
+  const clip = (s: string) => {
+    const clean = s.replace(/\s+/g, ' ').trim()
+    return clean.length > 26 ? `${clean.slice(0, 25)}…` : clean
+  }
+  if (hunk.deletedText.trim() && hunk.insertedText.trim()) {
+    return `${clip(hunk.deletedText)} → ${clip(hunk.insertedText)}`
+  }
+  if (hunk.insertedText.trim()) return `+ ${clip(hunk.insertedText)}`
+  return `− ${clip(hunk.deletedText)}`
 }

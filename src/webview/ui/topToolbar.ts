@@ -32,6 +32,8 @@ import { populateRefPickerMenu } from './refPicker'
 
 export interface TopToolbarCallbacks {
   onToggleOutline: () => boolean
+  onToggleTypewriter?: () => boolean
+  isTypewriterEnabled?: () => boolean
   onToggleMarkers: () => boolean
   isMarkersEnabled: () => boolean
   onToggleSuggest: () => boolean
@@ -39,7 +41,7 @@ export interface TopToolbarCallbacks {
   onZoteroCite: () => void
   getMarkupView: () => 'all' | 'simple' | 'none'
   onMarkupView: (markup: 'all' | 'simple' | 'none') => void
-  onRunCommand: (command: 'toggleSource' | 'buildPdf' | 'viewPdf') => void
+  onRunCommand: (command: 'toggleSource' | 'buildPdf' | 'viewPdf' | 'syncToPdf') => void
   onPickImage: () => Promise<string | undefined>
   onLiveAction: (action: 'start' | 'join' | 'stop' | 'copyJoinCode' | 'kick', peerId?: string) => void
 }
@@ -48,6 +50,7 @@ export interface TopToolbarHandle {
   openPageSetup: () => void
   setLiveState: (state: LiveSessionState) => void
   setCapabilities: (caps?: EditorCapabilities) => void
+  setTypewriterActive: (active: boolean) => void
 }
 
 // Clean 16x16 monochrome SVG icons (VS Code Codicon / Vditor aesthetic)
@@ -899,6 +902,21 @@ export function mountTopToolbar(
     btn.classList.toggle('wx-active', isOpen)
   })
 
+  const typewriterBtn = createIconButton(
+    `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 8h12"/><path d="M4 4h8" opacity="0.45"/><path d="M4 12h8" opacity="0.45"/><path d="M1.5 6.5L3 8l-1.5 1.5"/></svg>`,
+    'Typewriter Mode (keep active line centered while typing)',
+    () => {
+      if (!callbacks.onToggleTypewriter) return
+      const active = callbacks.onToggleTypewriter()
+      setTypewriterActive(active)
+    }
+  )
+  const setTypewriterActive = (active: boolean) => {
+    typewriterBtn.classList.toggle('wx-active', active)
+    typewriterBtn.setAttribute('aria-pressed', active ? 'true' : 'false')
+  }
+  setTypewriterActive(callbacks.isTypewriterEnabled?.() ?? false)
+
   const markersBtn = createIconButton(
     ICONS.markers,
     'Show / hide layout markers (spacing, breaks, indent, alignment, size)',
@@ -1036,9 +1054,14 @@ export function mountTopToolbar(
     () => callbacks.onRunCommand('buildPdf'),
     'PDF'
   )
+  const syncPdfBtn = createIconButton(
+    `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="5"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2"/></svg>`,
+    'Sync Cursor to PDF (Cmd/Ctrl+Alt+J)',
+    () => callbacks.onRunCommand('syncToPdf')
+  )
   const sourceBtn = createIconButton(
     ICONS.source,
-    'Switch to Raw LaTeX Source (Cmd/Ctrl+Alt+E)',
+    'Switch to Raw Source (Cmd/Ctrl+Alt+E)',
     () => callbacks.onRunCommand('toggleSource'),
     'Source'
   )
@@ -1047,6 +1070,7 @@ export function mountTopToolbar(
     zoteroBtn.style.display = caps?.zotero === false ? 'none' : ''
     imageBtn.style.display = caps?.imageUpload === false ? 'none' : ''
     pdfBtn.style.display = caps?.buildPdf === false ? 'none' : ''
+    syncPdfBtn.style.display = caps?.buildPdf === false ? 'none' : ''
     sourceBtn.style.display = caps?.sourceToggle === false ? 'none' : ''
   }
 
@@ -1076,6 +1100,7 @@ export function mountTopToolbar(
     createLinkPopover(view, closeAll),
     imageBtn,
     createSep(),
+    typewriterBtn,
     markersBtn,
     commentBtn,
     suggestBtn,
@@ -1093,6 +1118,7 @@ export function mountTopToolbar(
     liveSession.element,
     createSep(),
     pdfBtn,
+    syncPdfBtn,
     sourceBtn
   )
 
@@ -1101,5 +1127,6 @@ export function mountTopToolbar(
     openPageSetup: pageSetup.open,
     setLiveState: liveSession.setState,
     setCapabilities,
+    setTypewriterActive,
   }
 }

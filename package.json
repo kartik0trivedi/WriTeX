@@ -127,6 +127,11 @@
         "command": "writex.stopLiveSession",
         "title": "WriTeX: Stop / Leave Live Session",
         "icon": "$(debug-stop)"
+      },
+      {
+        "command": "writex.syncToPdf",
+        "title": "WriTeX: Sync Cursor to PDF (Forward SyncTeX)",
+        "icon": "$(target)"
       }
     ],
     "keybindings": [
@@ -140,6 +145,12 @@
         "command": "writex.buildPdf",
         "key": "ctrl+alt+b",
         "mac": "cmd+alt+b",
+        "when": "activeCustomEditorId == writex.texEditor || activeCustomEditorId == writex.typEditor"
+      },
+      {
+        "command": "writex.syncToPdf",
+        "key": "ctrl+alt+j",
+        "mac": "cmd+alt+j",
         "when": "activeCustomEditorId == writex.texEditor || activeCustomEditorId == writex.typEditor"
       },
       {
@@ -251,6 +262,11 @@
           "type": "boolean",
           "default": false,
           "description": "Run your LaTeX formatter (editor.formatOnSave) when saving from the WriTeX visual editor. Off by default so a formatter never rewrites the page while you edit it visually."
+        },
+        "writex.typewriterMode": {
+          "type": "boolean",
+          "default": false,
+          "description": "Keep the active editing line vertically centered (~45% of the viewport) while typing. Yields immediately to manual scrolling."
         }
       }
     },

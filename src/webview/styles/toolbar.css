@@ -285,6 +285,12 @@ body[data-toolbar='false'] .writex-topbar {
   border-top: 1px solid var(--wx-border-subtle);
 }
 
+.wx-footer-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .wx-footer-page-btn {
   appearance: none;
   border: none;
@@ -300,6 +306,11 @@ body[data-toolbar='false'] .writex-topbar {
 .wx-footer-page-btn:hover {
   color: var(--vscode-editor-foreground, #d4d4d4);
   background: var(--wx-surface-subtle);
+}
+
+.wx-footer-tw-btn.active {
+  color: var(--wx-accent);
+  background: color-mix(in srgb, var(--wx-accent) 14%, transparent);
 }
 
 /* Inline empty-file starter strip */
