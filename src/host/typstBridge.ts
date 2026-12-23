@@ -112,7 +112,23 @@ export async function buildTypstPdf(typUri: vscode.Uri): Promise<void> {
   await vscode.workspace.saveAll(false)
 
   const doc = await vscode.workspace.openTextDocument(typUri)
-  const rawText = doc.getText()
+  let rawText = doc.getText()
+
+  // Auto-add @preview/zebra-mark import if review marks exist without it
+  if (
+    /#(?:add|del|replace|hl|comment)(?=[(\[])/.test(rawText) &&
+    !/@preview\/zebra-mark/.test(rawText)
+  ) {
+    const edit = new vscode.WorkspaceEdit()
+    edit.insert(
+      typUri,
+      new vscode.Position(0, 0),
+      '#import "@preview/zebra-mark:0.1.0": *\n#show: zebra-init.with(mode: sys.inputs.at("mode", default: "draft"))\n'
+    )
+    await vscode.workspace.applyEdit(edit)
+    await doc.save()
+    rawText = doc.getText()
+  }
 
   // Pre-compile security guard when a live session is active on this file or Folder
   const hostedFiles = getLiveHostedTypstFiles?.(typUri) ?? null

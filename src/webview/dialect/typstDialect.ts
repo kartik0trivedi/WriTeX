@@ -40,17 +40,14 @@ export const typstWebviewDialect: WebviewDialectAdapter = {
     const { from, to } = view.state.selection.main
     const selected = view.state.sliceDoc(from, to)
     const wrap = from !== to && typstSharedDialect.isWrappable(selected)
-    // Uses @preview/zebra-mark syntax
+    // Uses @preview/zebra-mark:0.1.0 syntax
     const insert = wrap
-      ? `#hl(author: "${authorId}", comment: [])[${selected}]`
-      : `#comment(author: "${authorId}")[]`
+      ? `#comment(by: "${authorId}", on: [${selected}])[]`
+      : `#comment(by: "${authorId}")[]`
     const start = wrap ? from : from === to ? from : to
     const cursor = useRail
       ? start + insert.length
-      : start +
-        (wrap
-          ? `#hl(author: "${authorId}", comment: [`.length
-          : `#comment(author: "${authorId}")[`.length)
+      : start + insert.length - 1
     return wrap ? { from, to, insert, cursor } : { from: start, insert, cursor }
   },
 }

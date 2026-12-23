@@ -1078,7 +1078,7 @@ export class LiveSessionServer {
         const current = this.ytext.toString()
         if (this.entryFile.toLowerCase().endsWith('.typ')) {
           if (!/@preview\/zebra-mark/.test(current)) {
-            const next = `#import "@preview/zebra-mark:0.1.0": *\n${current}`
+            const next = `#import "@preview/zebra-mark:0.1.0": *\n#show: zebra-init.with(mode: sys.inputs.at("mode", default: "draft"))\n${current}`
             this.applyHostFileText(this.entryFile, next)
             this.opts.onRemoteDocChange(next, peer.info, this.entryFile)
           }

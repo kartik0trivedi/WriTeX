@@ -514,7 +514,11 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
       const text = document.getText()
       if (/@preview\/zebra-mark/.test(text)) return
       const edit = new vscode.WorkspaceEdit()
-      edit.insert(document.uri, new vscode.Position(0, 0), '#import "@preview/zebra-mark:0.1.0": *\n')
+      edit.insert(
+        document.uri,
+        new vscode.Position(0, 0),
+        '#import "@preview/zebra-mark:0.1.0": *\n#show: zebra-init.with(mode: sys.inputs.at("mode", default: "draft"))\n'
+      )
       await vscode.workspace.applyEdit(edit)
       return
     }

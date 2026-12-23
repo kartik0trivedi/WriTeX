@@ -60,7 +60,7 @@ export function rewriteTypstForSuggest(
 
   const doc = state.doc.toString()
   const marks = scanTypstReviewMarks(doc)
-  const opt = author ? `(author: "${author}")` : ''
+  const opt = author ? `(by: "${author}")` : ''
 
   // Inside one of my own additions: edit directly
   const ownAdded = marks.find(

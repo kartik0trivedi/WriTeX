@@ -249,8 +249,8 @@ describe('Typst formatting, Page Setup, templates & outline (Phase 2)', () => {
 describe('Typst @preview/zebra-mark review, Suggest mode & JSON grammar (Phase 4)', () => {
   it('scans, accepts, rejects, edits, and replies to @preview/zebra-mark review marks', () => {
     const src = [
-      'Hello #add(author: "CA")[new] and #del(author: "CA")[old] and #replace(author: "CA")[before][after].',
-      'Check #hl(author: "CA", comment: [Check units])[42 kg]#comment(author: "ME")[Fixed!]',
+      'Hello #add(by: "CA")[new] and #del(by: "CA")[old] and #replace(by: "CA")[before][after].',
+      'Check #comment(by: "CA", on: [42 kg])[Check units]#comment(by: "ME")[Fixed!]',
     ].join('\n')
 
     const marks = scanTypstReviewMarks(src)
@@ -269,6 +269,7 @@ describe('Typst @preview/zebra-mark review, Suggest mode & JSON grammar (Phase 4
     expect(rejectTypstMark(marks[1]).insert).toBe('old')
     expect(acceptTypstMark(marks[2]).insert).toBe('after')
     expect(rejectTypstMark(marks[2]).insert).toBe('before')
+    expect(acceptTypstMark(marks[3]).insert).toBe('42 kg')
 
     // Comment threading, editing, and replying
     const threads = groupCommentThreads(src, marks)
@@ -279,13 +280,13 @@ describe('Typst @preview/zebra-mark review, Suggest mode & JSON grammar (Phase 4
     const editChange = editTypstCommentChange(src, threads[0].anchor, 'Verified SI units')
     expect(editChange).not.toBeNull()
     const edited = src.slice(0, editChange!.from) + editChange!.insert + src.slice(editChange!.to)
-    expect(edited).toContain('comment: [Verified SI units]')
+    expect(edited).toContain('#comment(by: "CA", on: [42 kg])[Verified SI units]')
 
     const reply = replyTypstChange(threads[0], 'CA', 'Looks good')
-    expect(reply.insert).toBe('#comment(author: "CA")[Looks good]')
+    expect(reply.insert).toBe('#comment(by: "CA")[Looks good]')
 
     // Suggest-only edit enforcement
-    expect(isAllowedTypstSuggestEdit('Hello world', 'Hello #add(author: "CA")[new ]world')).toBe(true)
+    expect(isAllowedTypstSuggestEdit('Hello world', 'Hello #add(by: "CA")[new ]world')).toBe(true)
     expect(
       isAllowedTypstSuggestEdit('Hello', '#import "@preview/zebra-mark:0.1.0": *\nHello')
     ).toBe(true)
@@ -300,29 +301,29 @@ describe('Typst @preview/zebra-mark review, Suggest mode & JSON grammar (Phase 4
     })
     state = state.update({ effects: setSuggestEffect.of({ on: true, author: 'CA' }) }).state
 
-    // Typing prose wraps in #add(author: "CA")[...]
+    // Typing prose wraps in #add(by: "CA")[...]
     const addPos = state.doc.length
     state = state.update({
       changes: { from: addPos, insert: '!' },
       annotations: Transaction.userEvent.of('input.type'),
     }).state
-    expect(state.doc.toString()).toBe('#set text(size: 11pt)\nHello world#add(author: "CA")[!]')
+    expect(state.doc.toString()).toBe('#set text(size: 11pt)\nHello world#add(by: "CA")[!]')
 
-    // Deleting prose wraps in #del(author: "CA")[...]
+    // Deleting prose wraps in #del(by: "CA")[...]
     const delFrom = state.doc.toString().indexOf('world')
     state = state.update({
       changes: { from: delFrom, to: delFrom + 5, insert: '' },
       annotations: Transaction.userEvent.of('delete.backward'),
     }).state
-    expect(state.doc.toString()).toContain('#del(author: "CA")[world]')
+    expect(state.doc.toString()).toContain('#del(by: "CA")[world]')
 
-    // Replacing prose wraps in #replace(author: "CA")[old][new]
+    // Replacing prose wraps in #replace(by: "CA")[old][new]
     const repFrom = state.doc.toString().indexOf('Hello')
     state = state.update({
       changes: { from: repFrom, to: repFrom + 5, insert: 'Hi' },
       annotations: Transaction.userEvent.of('input.type'),
     }).state
-    expect(state.doc.toString()).toContain('#replace(author: "CA")[Hello][Hi]')
+    expect(state.doc.toString()).toContain('#replace(by: "CA")[Hello][Hi]')
   })
 
   it('applies custom Typst JSON visual grammar rules via setStyleRulesEffect', () => {

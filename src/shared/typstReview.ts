@@ -34,12 +34,38 @@ function lineAtOffset(text: string, offset: number): number {
   return line
 }
 
-function parseTypstArgs(argsInner: string): { author?: string; comment?: string } {
-  const out: { author?: string; comment?: string } = {}
-  const authorMatch = /\bauthor\s*:\s*"([^"]*)"/.exec(argsInner)
+function parseTypstArgs(
+  argsInner: string,
+  argsInnerOffset: number
+): {
+  author?: string
+  comment?: string
+  on?: { from: number; to: number; text: string }
+} {
+  const out: {
+    author?: string
+    comment?: string
+    on?: { from: number; to: number; text: string }
+  } = {}
+  const authorMatch = /\b(?:by|author)\s*:\s*"([^"]*)"/.exec(argsInner)
   if (authorMatch) out.author = authorMatch[1].trim()
 
-  const commentKey = /\bcomment\s*:\s*/.exec(argsInner)
+  const onKey = /\bon\s*:\s*/.exec(argsInner)
+  if (onKey) {
+    const start = onKey.index + onKey[0].length
+    if (argsInner[start] === '[') {
+      const end = findBalanced(argsInner, start, '[', ']')
+      if (end > start) {
+        out.on = {
+          from: argsInnerOffset + start,
+          to: argsInnerOffset + end + 1,
+          text: argsInner.slice(start + 1, end),
+        }
+      }
+    }
+  }
+
+  const commentKey = /\b(?:comment|note)\s*:\s*/.exec(argsInner)
   if (commentKey) {
     const start = commentKey.index + commentKey[0].length
     if (argsInner[start] === '[') {
@@ -71,15 +97,17 @@ export function scanTypstReviewMarks(text: string): ReviewMark[] {
     let options: { from: number; to: number; text: string } | undefined
     let author: string | undefined
     let comment: string | undefined
+    let onSpan: { from: number; to: number; text: string } | undefined
 
     if (text[pos] === '(') {
       const closeParen = findBalanced(text, pos, '(', ')')
       if (closeParen < 0) continue
       const innerOpts = text.slice(pos + 1, closeParen)
       options = { from: pos, to: closeParen + 1, text: innerOpts }
-      const parsed = parseTypstArgs(innerOpts)
+      const parsed = parseTypstArgs(innerOpts, pos + 1)
       author = parsed.author
       comment = parsed.comment
+      onSpan = parsed.on
       pos = closeParen + 1
     }
 
@@ -88,6 +116,21 @@ export function scanTypstReviewMarks(text: string): ReviewMark[] {
     if (closeFirst < 0) continue
     const first = { from: pos, to: closeFirst + 1, text: text.slice(pos + 1, closeFirst) }
     pos = closeFirst + 1
+
+    if (kind === 'comment' && onSpan) {
+      // Anchored zebra-mark comment: `#comment(by: "KT", on: [phrase])[note]`
+      marks.push({
+        kind: 'highlight',
+        from,
+        to: first.to,
+        line: lineAtOffset(text, from),
+        author,
+        comment: first.text,
+        options,
+        body: onSpan,
+      })
+      continue
+    }
 
     if (kind === 'replaced') {
       if (text[pos] !== '[') continue
@@ -156,10 +199,17 @@ export function editTypstCommentChange(
   if (mark.kind === 'comment') {
     return { from: mark.body.from + 1, to: mark.body.to - 1, insert: newComment }
   }
+  // Anchored `#comment(by: "...", on: [phrase])[note]`: comment text is in the trailing `[...]`
+  if (text.startsWith('#comment', mark.from) && mark.options && text[mark.options.to] === '[') {
+    const close = findBalanced(text, mark.options.to, '[', ']')
+    if (close > mark.options.to) {
+      return { from: mark.options.to + 1, to: close, insert: newComment }
+    }
+  }
   if (!mark.options) return null
   const optStart = mark.options.from + 1
   const optText = text.slice(optStart, mark.options.to - 1)
-  const key = /\bcomment\s*:\s*/.exec(optText)
+  const key = /\b(?:comment|note)\s*:\s*/.exec(optText)
   if (!key) return null
   const valStart = key.index + key[0].length
   if (optText[valStart] === '[') {
@@ -181,7 +231,7 @@ export function replyTypstChange(
   replyText: string
 ): TextChange {
   const safe = replyText.trim()
-  const prefix = authorId ? `(author: "${authorId}")` : ''
+  const prefix = authorId ? `(by: "${authorId}")` : ''
   return { from: thread.to, to: thread.to, insert: `#comment${prefix}[${safe}]` }
 }
 
