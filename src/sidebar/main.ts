@@ -259,6 +259,10 @@ function round(n: number): number {
 
 const BIB_STYLES = ['plain', 'unsrt', 'alpha', 'abbrv', 'apalike', 'ieeetr', 'acm', 'plainnat', 'unsrtnat', 'abbrvnat']
 
+function isTypstDoc(): boolean {
+  return Boolean(fileName && fileName.toLowerCase().endsWith('.typ'))
+}
+
 function renderBibControl(scan: LayoutScan | undefined): HTMLElement {
   const bib = scan?.bibStyle
   if (!bib) return h('span', { class: 'wx-dim' }, '—')
@@ -266,7 +270,16 @@ function renderBibControl(scan: LayoutScan | undefined): HTMLElement {
     return h('span', { class: 'wx-dim', title: 'With biblatex the style is a package option (style=…)' }, 'set in biblatex')
   }
   if (bib.value === undefined && bib.insertAt === undefined) {
-    return h('span', { class: 'wx-dim', title: 'Add \\bibliography{…} to choose a style' }, 'no bibliography')
+    return h(
+      'span',
+      {
+        class: 'wx-dim',
+        title: isTypstDoc()
+          ? 'Add #bibliography("…") to manage references'
+          : 'Add \\bibliography{…} to choose a style',
+      },
+      'no bibliography'
+    )
   }
   const options = !bib.value || BIB_STYLES.includes(bib.value) ? BIB_STYLES : [bib.value, ...BIB_STYLES]
   return h(
@@ -292,7 +305,7 @@ function renderCommands(): HTMLElement {
       { class: 'wx-row wx-subhead' },
       h('span', { class: 'wx-icon-cell', 'aria-hidden': 'true' }, '⟨⟩'),
       h('span', { class: 'wx-grow' }, 'Grammar'),
-      h('span', { class: 'wx-dim' }, 'LaTeX → visual rules')
+      h('span', { class: 'wx-dim' }, isTypstDoc() ? 'Typst → visual rules' : 'LaTeX → visual rules')
     )
   )
 
@@ -380,7 +393,9 @@ function renderCommands(): HTMLElement {
         h(
           'span',
           { class: 'wx-dim wx-ellipsis' },
-          [pre.documentClass ?? 'no class', `${pre.fontSizePt}pt`, `${pre.packageCount} pkgs`].join(' · ')
+          isTypstDoc()
+            ? 'Typst setup'
+            : [pre.documentClass ?? 'no class', `${pre.fontSizePt}pt`, `${pre.packageCount} pkgs`].join(' · ')
         )
       )
     )
@@ -1320,7 +1335,15 @@ function renderProject(): HTMLElement {
   renderProjectNode(project.tree, 0, tree)
   body.append(tree)
   if (!project.isMultiFile) {
-    body.append(h('p', { class: 'wx-note' }, 'Single file. Split chapters out with \\input{…} and they appear here.'))
+    body.append(
+      h(
+        'p',
+        { class: 'wx-note' },
+        isTypstDoc()
+          ? 'Single file. Split chapters out with #include "…" and they appear here.'
+          : 'Single file. Split chapters out with \\input{…} and they appear here.'
+      )
+    )
   }
   if (project.bibFiles.length) {
     body.append(h('div', { class: 'wx-row wx-subhead' }, h('span', { class: 'wx-grow' }, 'Bibliography')))
