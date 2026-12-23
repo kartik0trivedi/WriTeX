@@ -3,6 +3,7 @@ import { type EditorState, type Extension, type Range, StateField } from '@codem
 import { Decoration, type DecorationSet, EditorView, WidgetType } from '@codemirror/view'
 import { authorSlot, groupCommentThreads } from '../../shared/review'
 import type { CommandVisualRole } from '../../shared/styleRules'
+import { findTypstPreamble } from '../../shared/typstIndex'
 import { scanTypstReviewMarks } from '../../shared/typstReview'
 import {
   commentRailField,
@@ -15,6 +16,7 @@ import { CommentAnchorWidget, IncludeWidget, ReviewNoteWidget } from '../latex/r
 import { getStyleRules, setStyleRulesEffect, styleRulePackField } from '../latex/widgetDecorations'
 import { ImageWidget } from '../latex/widgets/imageWidget'
 import { MathWidget } from '../latex/widgets/mathWidget'
+import { PreambleWidget } from '../latex/widgets/preambleWidget'
 import { typstMathToLatex } from './mathTranslator'
 import { TypstTableWidget } from './tableParser'
 
@@ -242,9 +244,28 @@ function decorateTypstReviewMarks(state: EditorState, ranges: Range<Decoration>[
 function buildTypstDecorations(state: EditorState): DecorationSet {
   const ranges: Range<Decoration>[] = []
   const doc = state.doc
+  const docText = doc.toString()
   const tree = syntaxTree(state)
   const styleRules = getStyleRules(state)
   let footnoteCount = 0
+
+  // Collapse leading #import / #set / #show / #let preamble block when cursor is outside it
+  const preamble = findTypstPreamble(docText)
+  let preambleHiddenEnd = -1
+  if (preamble && !selectionTouches(state, preamble.from, preamble.to)) {
+    ranges.push(
+      Decoration.replace({
+        widget: new PreambleWidget(
+          preamble.from,
+          'Typst',
+          preamble.importCount,
+          preamble.ruleCount
+        ),
+        block: true,
+      }).range(preamble.from, preamble.to)
+    )
+    preambleHiddenEnd = preamble.to
+  }
 
   decorateTypstReviewMarks(state, ranges)
 
@@ -253,6 +274,7 @@ function buildTypstDecorations(state: EditorState): DecorationSet {
       const name = node.name
       const from = node.from
       const to = node.to
+      if (preambleHiddenEnd >= 0 && to <= preambleHiddenEnd) return false
 
       if (name === 'Heading') {
         const marker = node.node.getChild('HeadingMarker')

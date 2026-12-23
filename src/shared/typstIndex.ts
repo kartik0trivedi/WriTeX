@@ -126,3 +126,96 @@ export function parseTypstBuildErrors(output: string): TypstBuildError[] {
   }
   return errors
 }
+
+export interface TypstPreambleSpan {
+  from: number
+  to: number
+  bodyStart: number
+  importCount: number
+  ruleCount: number
+}
+
+/**
+ * Finds a leading Typst preamble block consisting of `#import`, `#set`, `#show`, `#let`
+ * statements (including multi-line parenthesized/braced rules) and comments/blank lines
+ * at the top of a `.typ` file.
+ */
+export function findTypstPreamble(text: string): TypstPreambleSpan | null {
+  const lines = text.split('\n')
+  let offset = 0
+  let parenDepth = 0
+  let braceDepth = 0
+  let bracketDepth = 0
+  let inDirective = false
+  let importCount = 0
+  let ruleCount = 0
+  let lastDirectiveEnd = -1
+  let bodyStart = 0
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const lineStart = offset
+    const lineEnd = offset + line.length
+    offset = lineEnd + 1 // +1 for '\n'
+
+    const trimmed = line.trim()
+
+    if (!inDirective) {
+      if (trimmed === '' || trimmed.startsWith('//')) {
+        bodyStart = Math.min(text.length, offset)
+        continue
+      }
+      const dirMatch = /^#(import|set|show|let)\b/.exec(trimmed)
+      if (!dirMatch) {
+        bodyStart = lineStart
+        break
+      }
+      inDirective = true
+      if (dirMatch[1] === 'import') importCount += 1
+      else ruleCount += 1
+    }
+
+    // Track balanced delimiters across multi-line #set/#show/#let blocks
+    let inString = false
+    for (let j = 0; j < line.length; j++) {
+      const ch = line[j]
+      if (ch === '\\' && inString) {
+        j += 1
+        continue
+      }
+      if (ch === '"') {
+        inString = !inString
+        continue
+      }
+      if (inString) continue
+      if (ch === '/' && line[j + 1] === '/') break
+      if (ch === '(') parenDepth += 1
+      else if (ch === ')') parenDepth = Math.max(0, parenDepth - 1)
+      else if (ch === '{') braceDepth += 1
+      else if (ch === '}') braceDepth = Math.max(0, braceDepth - 1)
+      else if (ch === '[') bracketDepth += 1
+      else if (ch === ']') bracketDepth = Math.max(0, bracketDepth - 1)
+    }
+
+    lastDirectiveEnd = lineEnd
+    if (parenDepth === 0 && braceDepth === 0 && bracketDepth === 0) {
+      inDirective = false
+      bodyStart = Math.min(text.length, offset)
+    }
+  }
+
+  if (lastDirectiveEnd < 0 || importCount + ruleCount === 0) return null
+
+  // Skip leading blank lines between preamble and first body line
+  while (bodyStart < text.length && (text[bodyStart] === '\n' || text[bodyStart] === '\r')) {
+    bodyStart += 1
+  }
+
+  return {
+    from: 0,
+    to: lastDirectiveEnd,
+    bodyStart,
+    importCount,
+    ruleCount,
+  }
+}

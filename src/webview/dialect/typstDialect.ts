@@ -2,6 +2,7 @@ import { typst } from 'codemirror-typst'
 import type { EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { typstSharedDialect } from '../../shared/typstDialect'
+import { findTypstPreamble } from '../../shared/typstIndex'
 import { typstAutocompleteExtension } from '../typst/autocomplete'
 import { typstVisualDecorations } from '../typst/decorations'
 import { typstSuggestMode } from '../typst/suggestMode'
@@ -27,8 +28,8 @@ export const typstWebviewDialect: WebviewDialectAdapter = {
     return typstSuggestMode()
   },
 
-  initialCursorOffset(): number | null {
-    return 0
+  initialCursorOffset(text: string): number | null {
+    return findTypstPreamble(text)?.bodyStart ?? 0
   },
 
   computeGrammarGaps(_state: EditorState) {

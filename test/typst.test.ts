@@ -6,6 +6,7 @@ import { groupCommentThreads } from '../src/shared/review'
 import {
   extractTypstIncludes,
   extractTypstLabels,
+  findTypstPreamble,
   parseTypstBuildErrors,
   scanTypstSafety,
 } from '../src/shared/typstIndex'
@@ -371,5 +372,22 @@ describe('Typst PDF build errors & Live Collaboration support (Phase 5)', () => 
     expect(EDITABLE_LIVE_EXTS.has('.tex')).toBe(true)
     expect(EDITABLE_LIVE_EXTS.has('.bib')).toBe(true)
     expect(EDITABLE_LIVE_EXTS.has('.py')).toBe(false)
+  })
+
+  it('detects leading Typst #import/#set/#show/#let preamble blocks and body start offset', () => {
+    const src = [
+      '#import "@preview/zebra-mark:0.1.0": *',
+      '#set page(paper: "us-letter", margin: 1in)',
+      '#set text(size: 11pt)',
+      '#set heading(numbering: "1.")',
+      '',
+      '= Introduction',
+      'Body text.',
+    ].join('\n')
+    const span = findTypstPreamble(src)
+    expect(span).not.toBeNull()
+    expect(span!.importCount).toBe(1)
+    expect(span!.ruleCount).toBe(3)
+    expect(src.slice(span!.bodyStart)).toMatch(/^= Introduction/)
   })
 })
