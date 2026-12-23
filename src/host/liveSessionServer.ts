@@ -27,7 +27,11 @@ import {
 } from '../shared/pqCrypto'
 import { reviewSetupChanges } from '../shared/review'
 import type { StyleRulePack } from '../shared/styleRules'
-import { isAllowedTypstSuggestEdit } from '../shared/typstReview'
+import {
+  TYPST_REVIEW_PREAMBLE,
+  hasTypstReviewSetup,
+  isAllowedTypstSuggestEdit,
+} from '../shared/typstReview'
 
 export interface ConnectedPeerInfo {
   peerId: string
@@ -1077,8 +1081,8 @@ export class LiveSessionServer {
       if (msg.type === 'ensure_review_setup') {
         const current = this.ytext.toString()
         if (this.entryFile.toLowerCase().endsWith('.typ')) {
-          if (!/@preview\/zebra-mark/.test(current)) {
-            const next = `#import "@preview/zebra-mark:0.1.0": *\n#show: zebra-init.with(mode: sys.inputs.at("mode", default: "draft"))\n${current}`
+          if (!hasTypstReviewSetup(current)) {
+            const next = `${TYPST_REVIEW_PREAMBLE}${current}`
             this.applyHostFileText(this.entryFile, next)
             this.opts.onRemoteDocChange(next, peer.info, this.entryFile)
           }

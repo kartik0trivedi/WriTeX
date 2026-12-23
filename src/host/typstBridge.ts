@@ -4,6 +4,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import * as vscode from 'vscode'
 import { parseTypstBuildErrors, scanTypstSafety } from '../shared/typstIndex'
+import { TYPST_REVIEW_PREAMBLE, hasTypstReviewSetup } from '../shared/typstReview'
 
 const TINYMIST_ID = 'myriad-dreamin.tinymist'
 const EXTRA_BIN_DIRS = [
@@ -114,17 +115,13 @@ export async function buildTypstPdf(typUri: vscode.Uri): Promise<void> {
   const doc = await vscode.workspace.openTextDocument(typUri)
   let rawText = doc.getText()
 
-  // Auto-add @preview/zebra-mark import if review marks exist without it
+  // Auto-add review helper definitions if review marks exist without setup
   if (
     /#(?:add|del|replace|hl|comment)(?=[(\[])/.test(rawText) &&
-    !/@preview\/zebra-mark/.test(rawText)
+    !hasTypstReviewSetup(rawText)
   ) {
     const edit = new vscode.WorkspaceEdit()
-    edit.insert(
-      typUri,
-      new vscode.Position(0, 0),
-      '#import "@preview/zebra-mark:0.1.0": *\n#show: zebra-init.with(mode: sys.inputs.at("mode", default: "draft"))\n'
-    )
+    edit.insert(typUri, new vscode.Position(0, 0), TYPST_REVIEW_PREAMBLE)
     await vscode.workspace.applyEdit(edit)
     await doc.save()
     rawText = doc.getText()

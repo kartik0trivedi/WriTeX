@@ -6,6 +6,7 @@ import { DEFAULT_MARKER_STATE, LAYOUT_CATEGORIES, type MarkerState } from '../sh
 import type { HostToWebviewMessage, LayoutReport, LiveSessionState, WebviewToHostMessage } from '../shared/messages'
 import { bibKeys, usesBiblatex } from '../shared/project'
 import { reviewSetupChanges } from '../shared/review'
+import { TYPST_REVIEW_PREAMBLE, hasTypstReviewSetup } from '../shared/typstReview'
 import type {
   HostToSidebarMessage,
   SidebarGrammarSource,
@@ -512,13 +513,9 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
   private async ensureReviewSetup(document: vscode.TextDocument): Promise<void> {
     if (document.uri.fsPath.toLowerCase().endsWith('.typ')) {
       const text = document.getText()
-      if (/@preview\/zebra-mark/.test(text)) return
+      if (hasTypstReviewSetup(text)) return
       const edit = new vscode.WorkspaceEdit()
-      edit.insert(
-        document.uri,
-        new vscode.Position(0, 0),
-        '#import "@preview/zebra-mark:0.1.0": *\n#show: zebra-init.with(mode: sys.inputs.at("mode", default: "draft"))\n'
-      )
+      edit.insert(document.uri, new vscode.Position(0, 0), TYPST_REVIEW_PREAMBLE)
       await vscode.workspace.applyEdit(edit)
       return
     }
