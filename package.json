@@ -4,7 +4,7 @@
   "displayName": "WriTeX — Visual LaTeX & Typst Editor",
   "description": "Free, local-first visual / WYSIWYG LaTeX & Typst editor for VS Code & VSCodium — a serverless Overleaf alternative with Word-style margin comments, Git workflows, Zotero, and encrypted P2P live collaboration.",
   "icon": "media/icon.png",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "license": "MIT",
   "homepage": "https://github.com/kartik0trivedi/WriTeX#readme",
   "repository": {

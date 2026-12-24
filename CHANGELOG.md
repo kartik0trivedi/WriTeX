@@ -4,6 +4,8 @@ All notable changes to **WriTeX** are documented in this file.
 
 ## [Unreleased]
 
+## [0.6.5] - 2026-12-24
+
 ### Fixed
 - **Suggest Only guests cannot edit the text directly:** The host now checks that rejecting every suggestion would still give the original text. Before, a plain edit close to a suggestion or comment could get through.
 - **Suggest mode inside comments and deletions:** Typing inside a commented phrase is now tracked. Typing inside struck-out text goes after it as a new suggestion instead of changing the original.
