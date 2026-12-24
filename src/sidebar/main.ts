@@ -91,6 +91,8 @@ let gapRole: CommandVisualRole = 'bold'
 let gapArgs: number | undefined
 let pendingEdit = false
 let revealSelectedInList = false
+/** Edit is the last pane, so a button above that opens something in it must bring it into view. */
+let revealEditPane = false
 let project: SidebarProject | null = null
 let zotero: ZoteroStatus = 'unknown'
 let zoteroBusy = false
@@ -351,6 +353,7 @@ function renderCommands(): HTMLElement {
             selection = { kind: 'gaps', command: gaps[0]?.command }
             gapArgs = undefined
             ui.editOpen = true
+            revealEditPane = true
             render()
           },
         },
@@ -387,6 +390,7 @@ function renderCommands(): HTMLElement {
           onClick: () => {
             selection = { kind: 'preamble' }
             ui.editOpen = true
+            revealEditPane = true
             send({ type: 'reveal', from: 0 })
             render()
           },
@@ -1210,6 +1214,10 @@ function render(): void {
     const selected = root.querySelector('.wx-layout .wx-item.selected') as HTMLElement | null
     selected?.scrollIntoView({ block: 'nearest' })
     revealSelectedInList = false
+  }
+  if (revealEditPane) {
+    root.querySelector('.wx-pane-edit')?.scrollIntoView({ block: 'nearest' })
+    revealEditPane = false
   }
 }
 

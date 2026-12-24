@@ -11,6 +11,7 @@ All notable changes to **WriTeX** are documented in this file.
 
 ### Fixed
 - **Broken citations in Suggest mode:** In longer LaTeX documents, editing a citation key, label, or formula before WriTeX had finished reading the file could put tracking markup inside it.
+- **Sidebar buttons that seemed to do nothing:** **Review** (commands not understood) and **Inspect preamble** open their details in the **Edit** section at the bottom of the sidebar, and now scroll to it.
 - **Rule pack options that did nothing:** `hasRule`, the `structured` role with `argRoles`, and the environment roles `quote`, `verbatim`, `abstract`, and `hide-tags` now work for LaTeX.
 - **Incomplete rule packs:** A rule without `requiredArgs`, or with a mistake in it, no longer affects the rest of the page.
 
