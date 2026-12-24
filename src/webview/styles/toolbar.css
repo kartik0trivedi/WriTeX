@@ -488,9 +488,13 @@ body[data-toolbar='false'] .writex-topbar {
   z-index: 1000;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100vw - 24px);
   gap: 2px;
   padding: 4px 6px;
-  border-radius: 999px;
+  border-radius: 19px;
   background: var(--vscode-editorWidget-background, #252526);
   border: 1px solid var(--vscode-editorWidget-border, rgba(128, 128, 128, 0.28));
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22), 0 1px 3px rgba(0, 0, 0, 0.12);
@@ -849,4 +853,30 @@ body[data-toolbar='false'] .writex-topbar {
   color: var(--vscode-dropdown-foreground, inherit);
   background: var(--vscode-dropdown-background, transparent);
   border: 1px solid var(--vscode-dropdown-border, var(--wx-border-subtle));
+}
+
+/* Accept / Reject for the suggestions in a selection */
+.wx-float-review {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.wx-float-review[hidden],
+.wx-float-review [hidden] {
+  display: none;
+}
+
+.wx-floating-toolbar .wx-float-accept,
+.wx-floating-toolbar .wx-float-reject {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.wx-floating-toolbar .wx-float-accept {
+  color: var(--wx-rv-added);
+}
+
+.wx-floating-toolbar .wx-float-reject {
+  color: var(--wx-rv-deleted);
 }

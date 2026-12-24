@@ -49,6 +49,15 @@
     "onView:writex.sidebar"
   ],
   "contributes": {
+    "jsonValidation": [
+      {
+        "fileMatch": [
+          "**/.writex/*.json",
+          "!**/.writex/collaborators.json"
+        ],
+        "url": "./schemas/writex-rules.schema.json"
+      }
+    ],
     "customEditors": [
       {
         "viewType": "writex.texEditor",

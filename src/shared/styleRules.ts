@@ -64,6 +64,36 @@ export function createEmptyRulePack(name = 'merged'): StyleRulePack {
   return { name, dialect: 'latex', commands: {}, environments: {} }
 }
 
+/**
+ * Reads a rule pack from a user's JSON file, or null when it has no rules. Entries that cannot
+ * be used are skipped, so a slip in one rule does not stop the others.
+ */
+export function readRulePack(raw: unknown, fallbackName: string): StyleRulePack | null {
+  const isObject = (v: unknown): v is Record<string, unknown> =>
+    typeof v === 'object' && v !== null && !Array.isArray(v)
+  if (!isObject(raw) || (!isObject(raw.commands) && !isObject(raw.environments))) return null
+  const pack = createEmptyRulePack(typeof raw.name === 'string' ? raw.name : fallbackName)
+  if (typeof raw.dialect === 'string') pack.dialect = raw.dialect as MarkupDialect
+
+  for (const [name, rule] of Object.entries(isObject(raw.commands) ? raw.commands : {})) {
+    if (!isObject(rule) || typeof rule.role !== 'string') continue
+    const argRoles = Array.isArray(rule.argRoles) ? rule.argRoles : undefined
+    const given = rule.requiredArgs
+    const requiredArgs =
+      typeof given === 'number' && Number.isInteger(given) && given >= 0
+        ? Math.min(9, given)
+        : rule.role === 'hide'
+          ? 0
+          : (argRoles?.length ?? 1)
+    pack.commands[name] = { ...(rule as unknown as CommandRule), requiredArgs, argRoles }
+  }
+  for (const [name, rule] of Object.entries(isObject(raw.environments) ? raw.environments : {})) {
+    if (!isObject(rule) || typeof rule.role !== 'string') continue
+    pack.environments[name] = rule as unknown as EnvRule
+  }
+  return pack
+}
+
 export function mergeRulePacks(packs: StyleRulePack[]): StyleRulePack {
   const merged = createEmptyRulePack('merged')
   for (const pack of packs) {

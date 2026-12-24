@@ -82,19 +82,32 @@ function goTo(view: EditorView, target: Suggestion): void {
   view.focus()
 }
 
+/** The open suggestion, or the one at the cursor when its popover is closed. */
+function currentSuggestion(state: EditorState): Suggestion | undefined {
+  if (getReviewView(state).markup === 'none') return undefined
+  const { main } = state.selection
+  return openSuggestion(state) ?? (main.empty ? suggestionAt(state, main.head) : undefined)
+}
+
 /** Moves to the next or previous suggestion, wrapping at the ends of the document. */
 export function stepSuggestion(view: EditorView, direction: 1 | -1): boolean {
   const { groups } = getSuggestions(view.state)
-  const current = openSuggestion(view.state)
-  if (groups.length === 0 || !current) return false
-  const index = groups.indexOf(current) + direction
+  if (groups.length === 0 || getReviewView(view.state).markup === 'none') return false
+  const current = currentSuggestion(view.state)
+  const { from, to } = view.state.selection.main
+  let index: number
+  if (current) index = groups.indexOf(current) + direction
+  else if (direction === 1) index = groups.findIndex((g) => g.from >= to)
+  else index = groups.filter((g) => g.to <= from).length - 1
+  // Past either end (or none found on that side): wrap around
+  if (!current && direction === 1 && index === -1) index = 0
   goTo(view, groups[(index + groups.length) % groups.length])
   return true
 }
 
-/** Accepts or rejects the open suggestion and moves on to the next one. */
+/** Accepts or rejects the current suggestion and moves on to the next one. */
 export function settleSuggestion(view: EditorView, accept: boolean): boolean {
-  const current = openSuggestion(view.state)
+  const current = currentSuggestion(view.state)
   if (!current || !canSettle(current) || (accept && hooks.suggestOnly())) return false
   const changes = view.state.changes(resolveSuggestion(current, accept))
   const end = changes.mapPos(current.to, 1)
@@ -109,6 +122,42 @@ export function settleSuggestion(view: EditorView, accept: boolean): boolean {
   if (next) goTo(view, next)
   else view.focus()
   return true
+}
+
+/** Suggestions in the selected passage that may be accepted or rejected here. */
+export function selectedSuggestions(state: EditorState): Suggestion[] {
+  const { from, to, empty } = state.selection.main
+  if (empty || getReviewView(state).markup === 'none') return []
+  return getSuggestions(state).groups.filter((g) => g.from < to && g.to > from && canSettle(g))
+}
+
+/** Accepts or rejects every suggestion in the selected passage, as one undo step. */
+export function settleSelected(view: EditorView, accept: boolean): boolean {
+  const selected = selectedSuggestions(view.state)
+  if (selected.length === 0 || (accept && hooks.suggestOnly())) return false
+  view.dispatch({
+    changes: selected.flatMap((s) => resolveSuggestion(s, accept)),
+    userEvent: 'input.writex.review',
+  })
+  view.focus()
+  return true
+}
+
+/** What the buttons for the selected passage should offer. */
+export function selectionReview(state: EditorState): { count: number; accept: boolean; rejectLabel: string } {
+  const suggestOnly = hooks.suggestOnly()
+  return {
+    count: selectedSuggestions(state).length,
+    accept: !suggestOnly,
+    rejectLabel: suggestOnly ? 'Withdraw' : 'Reject',
+  }
+}
+
+export const KEY_HINTS = {
+  accept: 'Cmd/Ctrl+Alt+Enter',
+  reject: 'Cmd/Ctrl+Alt+Backspace',
+  previous: 'Cmd/Ctrl+Alt+,',
+  next: 'Cmd/Ctrl+Alt+.',
 }
 
 const KIND_LABEL = { added: 'added', deleted: 'deleted', replaced: 'replaced' } as const
@@ -133,15 +182,15 @@ function createPopover(view: EditorView): TooltipView {
   }
   const who = document.createElement('span')
   who.className = 'wx-sp-who'
-  const accept = button('wx-sp-accept', '✓ Accept', 'Accept this change', () => settleSuggestion(view, true))
-  const reject = button('wx-sp-reject', '✕ Reject', 'Reject this change', () => settleSuggestion(view, false))
+  const accept = button('wx-sp-accept', '✓ Accept', `Accept this change (${KEY_HINTS.accept})`, () => settleSuggestion(view, true))
+  const reject = button('wx-sp-reject', '✕ Reject', `Reject this change (${KEY_HINTS.reject})`, () => settleSuggestion(view, false))
   const nav = document.createElement('span')
   nav.className = 'wx-sp-nav'
   const count = document.createElement('span')
   nav.append(
-    button('wx-sp-step', '‹', 'Previous suggestion', () => stepSuggestion(view, -1)),
+    button('wx-sp-step', '‹', `Previous suggestion (${KEY_HINTS.previous})`, () => stepSuggestion(view, -1)),
     count,
-    button('wx-sp-step', '›', 'Next suggestion', () => stepSuggestion(view, 1))
+    button('wx-sp-step', '›', `Next suggestion (${KEY_HINTS.next})`, () => stepSuggestion(view, 1))
   )
   dom.append(who, accept, reject, nav)
 
@@ -159,7 +208,7 @@ function createPopover(view: EditorView): TooltipView {
     reject.hidden = !canSettle(current)
     const rejectLabel = suggestOnly ? 'Withdraw' : 'Reject'
     reject.textContent = `✕ ${rejectLabel}`
-    reject.title = `${rejectLabel} this change`
+    reject.title = `${rejectLabel} this change (${KEY_HINTS.reject})`
     reject.setAttribute('aria-label', reject.title)
     nav.hidden = groups.length < 2
     count.textContent = `${groups.indexOf(current) + 1} of ${groups.length}`
@@ -233,6 +282,10 @@ export function suggestionPopover(): Extension {
     changeBarClick,
     markupViewField,
     keymap.of([
+      { key: 'Mod-Alt-Enter', run: (view) => settleSelected(view, true) || settleSuggestion(view, true) },
+      { key: 'Mod-Alt-Backspace', run: (view) => settleSelected(view, false) || settleSuggestion(view, false) },
+      { key: 'Mod-Alt-.', run: (view) => stepSuggestion(view, 1) },
+      { key: 'Mod-Alt-,', run: (view) => stepSuggestion(view, -1) },
       {
         key: 'Escape',
         run(view) {

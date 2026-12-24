@@ -1,0 +1,272 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/kartik0trivedi/WriTeX/main/schemas/writex-rules.schema.json",
+  "title": "WriTeX rule pack",
+  "description": "Tells the WriTeX visual editor how to show commands and environments. Save as .writex/<name>.json in your project. Rules here override the built-in ones and those read from .cls and .sty files; when two packs define the same command, the file that sorts last by path wins.",
+  "type": "object",
+  "anyOf": [
+    {
+      "required": [
+        "commands"
+      ]
+    },
+    {
+      "required": [
+        "environments"
+      ]
+    }
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string",
+      "description": "Name shown in the WriTeX sidebar. Defaults to the file name."
+    },
+    "dialect": {
+      "description": "The language these rules are for. A pack applies to one language only.",
+      "enum": [
+        "latex",
+        "typst"
+      ],
+      "enumDescriptions": [
+        "For .tex files (default)",
+        "For .typ files"
+      ],
+      "default": "latex"
+    },
+    "commands": {
+      "type": "object",
+      "description": "Rules by command name, e.g. \"\\\\keyword\" for LaTeX or \"#callout\" for Typst. In JSON the LaTeX backslash is written twice.",
+      "additionalProperties": {
+        "$ref": "#/definitions/commandRule"
+      }
+    },
+    "environments": {
+      "type": "object",
+      "description": "LaTeX only: rules by environment name, without \\begin or a backslash, e.g. \"epigraph\".",
+      "additionalProperties": {
+        "$ref": "#/definitions/environmentRule"
+      }
+    }
+  },
+  "if": {
+    "required": [
+      "dialect"
+    ],
+    "properties": {
+      "dialect": {
+        "const": "typst"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "commands": {
+        "propertyNames": {
+          "pattern": "^#?[A-Za-z_][A-Za-z0-9_-]*$"
+        },
+        "additionalProperties": {
+          "properties": {
+            "role": {
+              "not": {
+                "const": "structured"
+              },
+              "errorMessage": "\"structured\" works in LaTeX rule packs only."
+            }
+          }
+        }
+      },
+      "environments": {
+        "not": {},
+        "errorMessage": "Typst has no environments. Use \"commands\"."
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "commands": {
+        "propertyNames": {
+          "pattern": "^\\\\[A-Za-z@]+\\*?$"
+        },
+        "additionalProperties": {
+          "required": [
+            "requiredArgs"
+          ],
+          "properties": {
+            "role": {
+              "not": {
+                "enum": [
+                  "abstract",
+                  "header-box"
+                ]
+              },
+              "errorMessage": "This role works in Typst rule packs only. For LaTeX, give an environment the \"abstract\" role."
+            }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "commandRule": {
+      "type": "object",
+      "required": [
+        "role"
+      ],
+      "additionalProperties": false,
+      "defaultSnippets": [
+        {
+          "label": "One-argument command",
+          "body": {
+            "requiredArgs": 1,
+            "role": "${1:bold}"
+          }
+        },
+        {
+          "label": "Several arguments, each with its own style",
+          "body": {
+            "requiredArgs": 2,
+            "role": "structured",
+            "argRoles": [
+              "bold",
+              "meta"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "role": {
+          "description": "How the command is shown.",
+          "enum": [
+            "heading1",
+            "heading2",
+            "heading3",
+            "heading4",
+            "bold",
+            "italic",
+            "code",
+            "underline",
+            "cite",
+            "ref",
+            "label",
+            "hide",
+            "structured",
+            "abstract",
+            "header-box"
+          ],
+          "enumDescriptions": [
+            "Top-level heading",
+            "Second-level heading",
+            "Third-level heading",
+            "Fourth-level heading",
+            "Bold text",
+            "Italic text",
+            "Monospaced text",
+            "Underlined text",
+            "Citation badge. The first argument holds the citation keys.",
+            "Cross-reference badge. The first argument is a label.",
+            "Label badge",
+            "Not shown on the page. The source keeps it.",
+            "LaTeX only: styles each argument separately, using argRoles.",
+            "Typst only: shown like a quotation block.",
+            "Typst only: shown like a quotation block."
+          ]
+        },
+        "requiredArgs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9,
+          "description": "LaTeX: number of {brace} arguments. With any role except \"structured\", only the first is shown. Ignored for Typst."
+        },
+        "optionalArgs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9,
+          "default": 1,
+          "description": "LaTeX: how many [bracket] arguments may come first. They are hidden on the page."
+        },
+        "argRoles": {
+          "type": "array",
+          "maxItems": 9,
+          "items": {
+            "description": "Style of one argument.",
+            "enum": [
+              "heading1",
+              "heading2",
+              "heading3",
+              "bold",
+              "italic",
+              "meta",
+              "plain"
+            ],
+            "enumDescriptions": [
+              "Top-level heading",
+              "Second-level heading",
+              "Third-level heading",
+              "Bold text",
+              "Italic text",
+              "Small, muted text, e.g. a date or place",
+              "Normal text"
+            ]
+          },
+          "description": "For role \"structured\": the style of each {brace} argument, in order."
+        },
+        "hasRule": {
+          "type": "boolean",
+          "default": false,
+          "description": "LaTeX: draws a line under text with the heading1 style."
+        },
+        "preambleVisible": {
+          "type": "boolean",
+          "description": "Has no effect yet. Commands before \\begin{document} are shown in the preamble pill.",
+          "deprecationMessage": "Has no effect yet. Commands before \\begin{document} are shown in the preamble pill."
+        }
+      }
+    },
+    "environmentRule": {
+      "type": "object",
+      "required": [
+        "role"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "description": "How the environment is shown.",
+          "enum": [
+            "abstract",
+            "align-center",
+            "align-right",
+            "align-left",
+            "quote",
+            "verbatim",
+            "list",
+            "hide-tags"
+          ],
+          "enumDescriptions": [
+            "Abstract box with a heading",
+            "Centred text",
+            "Right-aligned text",
+            "Left-aligned text",
+            "Quotation block",
+            "Monospaced block. The begin and end tags stay visible.",
+            "List items. The begin and end tags are hidden.",
+            "Normal text. Only the begin and end tags are hidden."
+          ]
+        },
+        "hideTags": {
+          "type": "boolean",
+          "description": "Has no effect yet. The role decides whether the begin and end tags are hidden.",
+          "deprecationMessage": "Has no effect yet. The role decides whether the begin and end tags are hidden."
+        },
+        "title": {
+          "type": "string",
+          "description": "Has no effect yet. The abstract box always uses its own heading.",
+          "deprecationMessage": "Has no effect yet. The abstract box always uses its own heading."
+        }
+      }
+    }
+  }
+}

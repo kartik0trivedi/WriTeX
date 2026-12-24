@@ -4,6 +4,15 @@ All notable changes to **WriTeX** are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Review from the keyboard:** `Cmd/Ctrl+Alt+Enter` accepts a suggestion, `Cmd/Ctrl+Alt+Backspace` rejects it, and `Cmd/Ctrl+Alt+.` / `Cmd/Ctrl+Alt+,` go to the next or previous one.
+- **Accept or reject a whole passage:** Select text that contains suggestions, and the floating toolbar offers **Accept** and **Reject** for all of them. One undo brings them back.
+- **Help while writing rule packs:** `.writex/*.json` files now get autocomplete, descriptions, and warnings for mistakes, for LaTeX and Typst.
+
+### Fixed
+- **Rule pack options that did nothing:** `hasRule`, the `structured` role with `argRoles`, and the environment roles `quote`, `verbatim`, `abstract`, and `hide-tags` now work for LaTeX.
+- **Incomplete rule packs:** A rule without `requiredArgs`, or with a mistake in it, no longer affects the rest of the page.
+
 ## [0.6.5] - 2026-12-24
 
 ### Fixed

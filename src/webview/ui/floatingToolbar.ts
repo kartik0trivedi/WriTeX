@@ -2,6 +2,7 @@ import type { EditorState, Extension } from '@codemirror/state'
 import { EditorView, ViewPlugin, type ViewUpdate, keymap } from '@codemirror/view'
 import type { DocumentDialect } from '../../shared/messages'
 import { populateRefPickerMenu } from './refPicker'
+import { KEY_HINTS, selectionReview, settleSelected } from './suggestionPopover'
 
 let formattingDialect: DocumentDialect = 'latex'
 
@@ -709,6 +710,9 @@ export function floatingToolbarExtension(): Extension {
       private readonly listItems: Array<{ env: 'itemize' | 'enumerate' | 'quote'; btn: HTMLButtonElement }> = []
       private readonly refTrigger: HTMLButtonElement
       private readonly linkTrigger: HTMLButtonElement
+      private readonly reviewZone: HTMLSpanElement
+      private readonly acceptBtn: HTMLButtonElement
+      private readonly rejectBtn: HTMLButtonElement
       private readonly onDocMouseDown: (e: MouseEvent) => void
 
       constructor(private readonly view: EditorView) {
@@ -939,6 +943,25 @@ export function floatingToolbarExtension(): Extension {
           () => commentAction?.(this.view)
         )
 
+        // Shown when the selection contains suggestions
+        const createReviewBtn = (cls: string, accept: boolean): HTMLButtonElement => {
+          const btn = document.createElement('button')
+          btn.type = 'button'
+          btn.className = `wx-tb-btn ${cls}`
+          btn.addEventListener('mousedown', (event) => {
+            event.preventDefault()
+            closeMenus()
+            settleSelected(this.view, accept)
+          })
+          return btn
+        }
+        this.acceptBtn = createReviewBtn('wx-float-accept', true)
+        this.rejectBtn = createReviewBtn('wx-float-reject', false)
+        this.reviewZone = document.createElement('span')
+        this.reviewZone.className = 'wx-float-review'
+        this.reviewZone.hidden = true
+        this.reviewZone.append(createSep(), this.acceptBtn, this.rejectBtn)
+
         this.dom.append(
           blockDropdown,
           boldBtn,
@@ -952,7 +975,8 @@ export function floatingToolbarExtension(): Extension {
           refWrap,
           linkDropdown,
           createSep(),
-          commentBtn
+          commentBtn,
+          this.reviewZone
         )
 
         this.onDocMouseDown = (event: MouseEvent) => {
@@ -1001,6 +1025,19 @@ export function floatingToolbarExtension(): Extension {
           isFormatActive(state, '\\cite{', '}') ||
           isFormatActive(state, '\\href{https://}{', '}')
         this.linkTrigger.classList.toggle('wx-active', linkActive)
+
+        // Suggestions in the selection
+        const review = selectionReview(state)
+        this.reviewZone.hidden = review.count === 0
+        this.acceptBtn.hidden = !review.accept
+        const what = review.count === 1 ? 'the suggestion' : `all ${review.count} suggestions`
+        const label = (btn: HTMLButtonElement, glyph: string, verb: string, keys: string) => {
+          btn.textContent = `${glyph} ${verb} ${review.count}`
+          btn.title = `${verb} ${what} in the selection (${keys})`
+          btn.setAttribute('aria-label', btn.title)
+        }
+        label(this.acceptBtn, '✓', 'Accept', KEY_HINTS.accept)
+        label(this.rejectBtn, '✕', review.rejectLabel, KEY_HINTS.reject)
 
         document.dispatchEvent(new CustomEvent('writex-format-state'))
       }

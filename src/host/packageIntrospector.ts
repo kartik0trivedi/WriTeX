@@ -8,6 +8,7 @@ import {
   analyzeStyOrCls,
   extractUsedPackages,
   mergeRulePacks,
+  readRulePack,
 } from '../shared/styleRules'
 
 const execFileAsync = promisify(execFile)
@@ -124,18 +125,8 @@ async function loadWorkspaceRuleOverrides(
   for (const uri of files) {
     try {
       const bytes = await vscode.workspace.fs.readFile(uri)
-      const parsed = JSON.parse(decoder.decode(bytes)) as Partial<StyleRulePack>
-      if (parsed && (parsed.commands || parsed.environments)) {
-        packs.push({
-          path: uri.fsPath,
-          pack: {
-            name: parsed.name ?? path.basename(uri.fsPath, '.json'),
-            dialect: parsed.dialect ?? 'latex',
-            commands: parsed.commands ?? {},
-            environments: parsed.environments ?? {},
-          },
-        })
-      }
+      const pack = readRulePack(JSON.parse(decoder.decode(bytes)), path.basename(uri.fsPath, '.json'))
+      if (pack) packs.push({ path: uri.fsPath, pack })
     } catch {
       // Ignore malformed JSON files
     }

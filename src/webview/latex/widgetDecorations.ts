@@ -483,7 +483,9 @@ export function buildBlockDecorations(state: EditorState): DecorationSet {
       continue
     }
 
-    if (env.name === 'abstract' || env.name === 'abstract*') {
+    const envRule = styleRules.environments[env.name] ?? inferHeuristicEnvRule(env.name)
+
+    if (envRule?.role === 'abstract') {
       const beginLine = state.doc.lineAt(env.beginFrom).number
       const endLineObj = state.doc.lineAt(env.endTo)
       const endTagAlone =
@@ -519,7 +521,7 @@ export function buildBlockDecorations(state: EditorState): DecorationSet {
       continue
     }
 
-    if (env.name === 'quote' || env.name === 'quotation') {
+    if (envRule?.role === 'quote') {
       const startLine = state.doc.lineAt(env.contentFrom).number
       const endLine = state.doc.lineAt(env.contentTo).number
       for (let ln = startLine; ln <= endLine; ln++) {
@@ -533,7 +535,7 @@ export function buildBlockDecorations(state: EditorState): DecorationSet {
       continue
     }
 
-    if (env.name === 'verbatim' || env.name === 'lstlisting' || env.name === 'minted') {
+    if (envRule?.role === 'verbatim') {
       const startLine = state.doc.lineAt(env.contentFrom).number
       const endLine = state.doc.lineAt(env.contentTo).number
       for (let ln = startLine; ln <= endLine; ln++) {
@@ -544,7 +546,6 @@ export function buildBlockDecorations(state: EditorState): DecorationSet {
       }
     }
 
-    const envRule = styleRules.environments[env.name] ?? inferHeuristicEnvRule(env.name)
     if (envRule?.role === 'align-center' || envRule?.role === 'align-right' || envRule?.role === 'align-left') {
       const lineClass =
         envRule.role === 'align-center'
@@ -565,7 +566,7 @@ export function buildBlockDecorations(state: EditorState): DecorationSet {
       continue
     }
 
-    if (envRule?.role === 'list') {
+    if (envRule?.role === 'list' || envRule?.role === 'hide-tags') {
       hideEnvTag(state, env.beginFrom, env.beginTo, ranges)
       hideEnvTag(state, env.endFrom, env.endTo, ranges)
       continue

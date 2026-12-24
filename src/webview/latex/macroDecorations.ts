@@ -117,10 +117,11 @@ export function decorateCitationOrRef(
 export function decorateCustomTextMacro(
   customMacro: CustomTextMacro,
   node: SyntaxNode,
-  ctx: DecorationContext
+  ctx: DecorationContext,
+  optionalArgs = 0
 ): void {
   const { docText, selection, ranges, addHide, selectionIntersects } = ctx
-  const args = readCommandArgs(node, docText, customMacro.argCount, 0)
+  const args = readCommandArgs(node, docText, customMacro.argCount, optionalArgs)
   if (!args) return
 
   for (let i = 0; i < args.requiredArgs.length; i++) {
@@ -205,6 +206,18 @@ export function decorateStyleRuleCommand(
     return
   }
 
+  if (rule.role === 'structured') {
+    const macro: CustomTextMacro = {
+      name: cmd,
+      argCount: Math.max(1, rule.requiredArgs),
+      isHeading: false,
+      hasRule: rule.hasRule ?? false,
+      argRoles: rule.argRoles ?? [],
+    }
+    decorateCustomTextMacro(macro, node, ctx, rule.optionalArgs ?? 1)
+    return
+  }
+
   const args = readCommandArgs(node, docText, Math.max(1, rule.requiredArgs), rule.optionalArgs ?? 1)
   if (!args) return
 
@@ -214,7 +227,8 @@ export function decorateStyleRuleCommand(
   }
 
   const targetArg = args.requiredArgs[0]
-  const cls = ROLE_CLASS_MAP[rule.role]
+  const cls =
+    rule.role === 'heading1' ? roleToClass('heading1', rule.hasRule ?? false) : ROLE_CLASS_MAP[rule.role]
   if (cls && targetArg.contentFrom < targetArg.contentTo) {
     ranges.push(Decoration.mark({ class: cls }).range(targetArg.contentFrom, targetArg.contentTo))
   }
