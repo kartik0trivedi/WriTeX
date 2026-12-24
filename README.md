@@ -134,7 +134,7 @@ WriTeX uses a multi-dialect architecture so `.typ` manuscripts get the same Word
 ### Collaboration (Git + Comments + Live Sessions)
 
 - **Margin comments (Word-style):** Highlight text and add comments in the right margin. Edit comments in place, add replies, delete replies, or resolve threads with `✓`.
-- **Tracked changes (Suggest mode):** Turn on **Suggest** to record insertions, deletions, and replacements using the standard LaTeX `changes` package (`\added`, `\deleted`, `\replaced`, `\comment`, `\highlight`) or Typst `@preview/zebra-mark` (`#add`, `#del`, `#replace`, `#comment`).
+- **Tracked changes (Suggest mode):** Turn on **Suggest** to record insertions, deletions, and replacements using the standard LaTeX `changes` package (`\added`, `\deleted`, `\replaced`, `\comment`, `\highlight`) or Typst `@preview/zebra-mark` (`#add`, `#del`, `#replace`, `#comment`). Hover over a suggestion to accept or reject it on the page.
 - **Markup views:** Switch between **All markup**, **Simple markup**, and **No markup** from the top bar.
 - **Git-ready author identity:** WriTeX reads your name from `writex.review.authorName`, then `git config user.name`, then your system username. Everything saves as standard LaTeX or Typst so Git diffs stay clean.
 - **Host-led Live Sessions (P2P):** Click **Live** in the top bar (or **Collaborate → Start Live Session** in the sidebar) to co-edit in real time with no central server:

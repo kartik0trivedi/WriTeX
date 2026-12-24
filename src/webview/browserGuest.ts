@@ -769,6 +769,19 @@ window.addEventListener('DOMContentLoaded', () => {
           return
         }
 
+        if (msg.type === 'rejected_edit' && typeof msg.state === 'string') {
+          const shown = activeYText().toString()
+          ydoc = new Y.Doc()
+          Y.applyUpdate(ydoc, fromBase64(msg.state), 'remote-init')
+          sendEncrypted({ type: 'resynced' })
+          const actual = activeYText().toString()
+          if (actual !== shown) {
+            emitToWebview({ type: 'externalUpdate', ...guestSync.external(actual) })
+          }
+          emitToWebview({ type: 'notice', text: String(msg.reason ?? 'The host refused that edit.') })
+          return
+        }
+
         if (msg.type === 'peers' && Array.isArray(msg.peers)) {
           currentPeers = msg.peers as LiveSessionPeer[]
           pushGuestLiveState()

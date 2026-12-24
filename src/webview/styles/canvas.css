@@ -927,8 +927,83 @@ body[data-font='monospace'] {
   top: 3px;
   bottom: 3px;
   width: 3px;
-  border-radius: 2px;
+  /* Wider than it looks, so the bar is easy to click */
+  border-right: 10px solid transparent;
   background: var(--vscode-gitDecoration-modifiedResourceForeground, #895503);
+  background-clip: padding-box;
+  cursor: pointer;
+}
+
+/* Accept / Reject popover on a tracked change */
+.cm-tooltip.wx-suggestion-popover {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100vw - 24px);
+  box-sizing: border-box;
+  margin-bottom: 4px;
+  padding: 4px 6px 4px 10px;
+  border: 1px solid var(--vscode-editorWidget-border, rgba(128, 128, 128, 0.28));
+  border-radius: 8px;
+  background: var(--vscode-editorWidget-background, #ffffff);
+  color: var(--vscode-editorWidget-foreground, var(--vscode-editor-foreground, #3b3b3b));
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  font-family: var(--wx-sans-font);
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.wx-suggestion-popover [hidden] {
+  display: none;
+}
+
+.wx-suggestion-popover button {
+  appearance: none;
+  border: 0;
+  border-radius: 5px;
+  padding: 2px 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wx-suggestion-popover button:hover {
+  background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.16));
+}
+
+.wx-suggestion-popover button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, #005fb8);
+}
+
+.wx-suggestion-popover .wx-sp-accept {
+  color: var(--wx-rv-added);
+}
+
+.wx-suggestion-popover .wx-sp-reject {
+  color: var(--wx-rv-deleted);
+}
+
+.wx-sp-who {
+  overflow: hidden;
+  max-width: 18em;
+  margin-right: 4px;
+  text-overflow: ellipsis;
+}
+
+.wx-sp-nav {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+  padding-left: 4px;
+  border-left: 1px solid var(--vscode-editorWidget-border, rgba(128, 128, 128, 0.28));
+  font-variant-numeric: tabular-nums;
+}
+
+.wx-suggestion-popover .wx-sp-step {
+  padding: 2px 7px;
 }
 
 .wx-comment-rail {

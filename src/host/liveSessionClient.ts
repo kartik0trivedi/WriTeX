@@ -49,14 +49,16 @@ export interface LiveSessionClientOptions {
   onPeerLeft?: (peerId: string) => void
   onPeersChanged?: (peers: ConnectedPeerInfo[]) => void
   onDisconnected?: (reason: string) => void
+  /** The host refused an edit; the text has been set back to the host's. */
+  onEditRejected?: (reason: string) => void
 }
 
 /**
  * Guest-side WebSocket + Yjs client for joining a Host's WriTeX Live Session.
  */
 export class LiveSessionClient {
-  readonly ydoc: Y.Doc
-  readonly ytext: Y.Text
+  ydoc: Y.Doc
+  ytext: Y.Text
   private ws: WebSocket | null = null
   private channel: PqChannel | null = null
   private admittedInfo: AdmittedSessionInfo | null = null
@@ -214,6 +216,23 @@ export class LiveSessionClient {
               this.opts.onRemoteDocChange(nextText, relPath || undefined)
             }
           }
+          return
+        }
+
+        if (msg.type === 'rejected_edit' && typeof msg.state === 'string') {
+          const files = this.admittedInfo?.files ?? ['']
+          const prevTexts = new Map(files.map((f) => [f, this.getFileText(f)]))
+          this.ydoc = new Y.Doc()
+          this.ytext = this.ydoc.getText('document')
+          Y.applyUpdate(this.ydoc, Buffer.from(msg.state, 'base64'), 'remote-init')
+          ws.send(JSON.stringify(this.channel.encryptJson({ type: 'resynced' })))
+          for (const relPath of files) {
+            const nextText = this.getFileText(relPath)
+            if (nextText !== prevTexts.get(relPath)) {
+              this.opts.onRemoteDocChange(nextText, relPath || undefined)
+            }
+          }
+          this.opts.onEditRejected?.(String(msg.reason ?? 'The host refused that edit.'))
           return
         }
 

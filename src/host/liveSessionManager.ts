@@ -772,6 +772,9 @@ export class LiveSessionManager implements vscode.Disposable {
           ...this.guestSync.external(text),
         } satisfies HostToWebviewMessage)
       },
+      onEditRejected: (text) => {
+        void this.guestPanel?.webview.postMessage({ type: 'notice', text } satisfies HostToWebviewMessage)
+      },
       onAwareness: (cursor) => {
         const active = this.guestActiveFile || client.getAdmittedInfo()?.entryFile || ''
         if (cursor.file && active && cursor.file !== active) {

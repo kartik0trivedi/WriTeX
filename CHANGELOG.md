@@ -4,7 +4,14 @@ All notable changes to **WriTeX** are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Accept or reject suggestions on the page:** Hover over a tracked change, or put the cursor in it, for a small popover with **Accept**, **Reject**, and arrows to the previous and next suggestion. After each decision it moves on to the next one. In Simple markup, click the change bar. Works for LaTeX and Typst.
+
+### Changed
+- **Suggestion markup stays hidden:** The cursor steps over the code around a suggestion instead of revealing it, and deleting text never leaves half a command behind. Use Source to edit the code itself.
+
 ### Fixed
+- **Suggest Only guests can no longer accept suggestions or remove other people's:** They can withdraw their own. When the host refuses an edit, the guest now sees why and goes back to the shared text; before, their copy silently drifted out of sync.
 - **Comments no longer break the LaTeX build:** `_`, `$`, `^`, and `~` typed in a margin comment are now escaped (and shown as typed in the card), so notes such as `table3_study1` compile. Comments are plain text, so `$…$` in a note prints literally.
 - **Nested comment threads:** Replies to a highlight that contains another comment now stay in the outer thread, and × on the inner comment resolves the inner thread only.
 - **Comments in captions, footnotes, tables, boxes, and Beamer slides:** These no longer stop the PDF build. LaTeX has no margin notes there, so the comment prints inline as `[Name: note]`. Paragraphs with very many comments also build. Applies to documents newly set up for review.

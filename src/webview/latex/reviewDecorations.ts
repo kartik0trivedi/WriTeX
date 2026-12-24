@@ -48,10 +48,11 @@ export function decorateReviewCommand(
   const last = old ?? body
   const multiLine = docText.slice(args.from, args.to).includes('\n')
 
+  // Suggestions are settled from the popover, so only highlights open up for editing
   const touchesSyntax =
-    selectionTouches(selection, args.from, body.contentFrom) ||
-    (old !== undefined && selectionTouches(selection, body.contentTo, old.contentFrom)) ||
-    selectionTouches(selection, last.contentTo, args.to)
+    reviewKind === 'highlight' &&
+    (selectionTouches(selection, args.from, body.contentFrom) ||
+      selectionTouches(selection, last.contentTo, args.to))
   const inside = selectionIntersects(selection, args.from, args.to)
   const active = review.rail && inside
   const authorAttr = { 'data-author': author, title: `${author || 'Unknown'} · ${reviewKind}` }
@@ -87,7 +88,7 @@ export function decorateReviewCommand(
     return true
   }
 
-  const showMarks = review.markup === 'all'
+  const showMarks = review.markup === 'all' || (review.markup === 'simple' && inside)
   if (reviewKind === 'highlight') {
     if (review.markup !== 'none' && body.contentFrom < body.contentTo) {
       const cls = `wx-rv-highlight wx-rv-a${slot}${active ? ' wx-rv-active' : ''}`

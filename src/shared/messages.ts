@@ -167,6 +167,7 @@ export type HostToWebviewMessage =
   | { type: 'insertText'; text: string }
   | { type: 'setSuggesting'; on: boolean }
   | { type: 'liveState'; state: LiveSessionState }
+  | { type: 'notice'; text: string }
   | {
       type: 'remoteCursor'
       peerId: string

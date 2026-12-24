@@ -25,12 +25,14 @@ import {
   completeHostHandshake,
   createHostHandshake,
 } from '../shared/pqCrypto'
-import { reviewSetupChanges } from '../shared/review'
+import { reviewSetupChanges, scanReviewMarks } from '../shared/review'
 import type { StyleRulePack } from '../shared/styleRules'
+import { keepsOriginal, settlesSuggestions } from '../shared/suggestions'
 import {
   TYPST_REVIEW_PREAMBLE,
   hasTypstReviewSetup,
   isAllowedTypstSuggestEdit,
+  scanTypstReviewMarks,
 } from '../shared/typstReview'
 
 export interface ConnectedPeerInfo {
@@ -200,6 +202,8 @@ interface InternalPeer {
   channel: PqChannel
   info: ConnectedPeerInfo
   admitted: boolean
+  /** Set after a refused edit until the guest has gone back to the session's text. */
+  resyncing?: boolean
   stats: PeerEditStats
   cursor: number
   anchor: number
@@ -981,6 +985,14 @@ export class LiveSessionServer {
       }
       this.resetIdleTimer()
 
+      if (msg.type === 'resynced') {
+        peer.resyncing = false
+        return
+      }
+
+      // Edits sent before a guest saw its rejection build on text the session does not have
+      if (msg.type === 'yjs_update' && peer.resyncing) return
+
       if (msg.type === 'yjs_update' && typeof msg.update === 'string') {
         const bytes = Buffer.from(msg.update, 'base64')
         if (bytes.length > MAX_FRAME_BYTES) return
@@ -1004,13 +1016,23 @@ export class LiveSessionServer {
             const candidateText = probe
               .getText(ytextKeyForLiveFile(relPath, this.entryFile))
               .toString()
-            const allowed = relPath.toLowerCase().endsWith('.typ')
-              ? isAllowedTypstSuggestEdit(prevText, candidateText)
-              : isAllowedSuggestEdit(prevText, candidateText)
-            if (prevText !== candidateText && !allowed) {
+            if (prevText === candidateText) continue
+            const isTypst = relPath.toLowerCase().endsWith('.typ')
+            const scan = isTypst ? scanTypstReviewMarks : scanReviewMarks
+            const allowed =
+              (isTypst
+                ? isAllowedTypstSuggestEdit(prevText, candidateText)
+                : isAllowedSuggestEdit(prevText, candidateText)) ||
+              keepsOriginal(prevText, candidateText, scan)
+            if (!allowed || settlesSuggestions(prevText, candidateText, scan, peer.info.authorId)) {
+              // The guest already shows the edit, so send the session as it stands to undo it there
+              peer.resyncing = true
               this.sendEncrypted(peer, {
                 type: 'rejected_edit',
-                reason: 'Suggest-only role cannot edit prose directly',
+                reason: allowed
+                  ? 'Only the host and editors can accept or reject suggestions.'
+                  : 'You can suggest changes here, but not edit the text directly.',
+                state: Buffer.from(Y.encodeStateAsUpdate(this.ydoc)).toString('base64'),
               })
               return
             }

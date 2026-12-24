@@ -212,15 +212,13 @@ function decorateTypstReviewMarks(state: EditorState, ranges: Range<Decoration>[
     const oldContentFrom = mark.old ? mark.old.from + 1 : undefined
     const oldContentTo = mark.old ? mark.old.to - 1 : undefined
 
+    // Suggestions are settled from the popover, so only highlights open up for editing
     const touchesSyntax =
-      mark.kind === 'replaced' && mark.old
-        ? selectionTouchesStrict(state, mark.from, oldContentFrom!) ||
-          selectionTouchesStrict(state, oldContentTo!, bodyContentFrom) ||
-          selectionTouchesStrict(state, bodyContentTo, mark.to)
-        : selectionTouchesStrict(state, mark.from, bodyContentFrom) ||
-          selectionTouchesStrict(state, bodyContentTo, mark.to)
+      mark.kind === 'highlight' &&
+      (selectionTouchesStrict(state, mark.from, bodyContentFrom) ||
+        selectionTouchesStrict(state, bodyContentTo, mark.to))
 
-    const showMarks = review.markup === 'all'
+    const showMarks = review.markup === 'all' || (review.markup === 'simple' && inside)
 
     if (mark.kind === 'highlight') {
       if (review.markup !== 'none' && bodyContentFrom < bodyContentTo) {

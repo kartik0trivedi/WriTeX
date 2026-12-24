@@ -27,6 +27,7 @@ import {
   setRemoteCursorEffect,
 } from './latex/remoteCursors'
 import { getSuggestState, setSuggestEffect, untrackedEdit } from './latex/suggestMode'
+import { suggestionMarkup } from './latex/suggestionState'
 import { getMarkerState, setMarkerStateEffect } from './latex/layoutMarkers'
 import {
   setCompletionsVersionEffect,
@@ -52,6 +53,7 @@ import {
   typewriterMode,
 } from './ui/scrollAnchor'
 import { StarterStripController } from './ui/starterStrip'
+import { setSuggestionHooks, suggestionPopover } from './ui/suggestionPopover'
 import { StatusFooterController } from './ui/statusFooter'
 import { mountTopToolbar } from './ui/topToolbar'
 import './styles/canvas.css'
@@ -79,6 +81,7 @@ let requestSeq = 0
 let completionRefreshTimer: number | undefined
 let layoutRevision = 0
 let reviewAuthor = { id: 'ME', name: 'Me' }
+let suggestOnly = false
 let layoutReportTimer: number | undefined
 
 const lineNumbersCompartment = new Compartment()
@@ -289,7 +292,8 @@ function mountEditor(
       activeDialect.decorationsExtension(),
       remoteCursorsExtension(),
       activeDialect.autocompleteExtension(),
-      activeDialect.suggestModeExtension(),
+      suggestionMarkup(activeDialect.shared, activeDialect.suggestModeExtension()),
+      suggestionPopover(),
       commentRail(),
       typewriterMode(),
       gitDiffOverlay(),
@@ -371,6 +375,7 @@ function mountEditor(
     author: () => reviewAuthor,
     ensureSetup: () => vscode.postMessage({ type: 'ensureReviewSetup' }),
   })
+  setSuggestionHooks({ authorId: () => reviewAuthor.id, suggestOnly: () => suggestOnly })
   const savedView = (vscode.getState() as { markup?: MarkupView } | undefined)?.markup
   if (savedView && savedView !== 'all') {
     editorView.dispatch({ effects: setMarkupViewEffect.of(savedView) })
@@ -533,6 +538,10 @@ window.addEventListener('message', (event: MessageEvent<HostToWebviewMessage>) =
       setSuggesting(message.on)
       break
 
+    case 'notice':
+      showNotice(message.text)
+      break
+
     case 'insertText': {
       if (!editorView) return
       const { from, to } = editorView.state.selection.main
@@ -616,6 +625,7 @@ window.addEventListener('message', (event: MessageEvent<HostToWebviewMessage>) =
 
     case 'liveState': {
       topToolbarHandle?.setLiveState(message.state)
+      suggestOnly = message.state.mode === 'guest' && message.state.role === 'suggest'
       if (message.state.mode === 'idle' && editorView) {
         editorView.dispatch({ effects: clearRemoteCursorsEffect.of(undefined) })
       }
