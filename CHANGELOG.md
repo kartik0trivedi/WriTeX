@@ -10,6 +10,7 @@ All notable changes to **WriTeX** are documented in this file.
 - **Help while writing rule packs:** `.writex/*.json` files now get autocomplete, descriptions, and warnings for mistakes, for LaTeX and Typst.
 
 ### Fixed
+- **Broken citations in Suggest mode:** In longer LaTeX documents, editing a citation key, label, or formula before WriTeX had finished reading the file could put tracking markup inside it.
 - **Rule pack options that did nothing:** `hasRule`, the `structured` role with `argRoles`, and the environment roles `quote`, `verbatim`, `abstract`, and `hide-tags` now work for LaTeX.
 - **Incomplete rule packs:** A rule without `requiredArgs`, or with a mistake in it, no longer affects the rest of the page.
 

@@ -8,7 +8,7 @@
  * list items and headings are tracked in pieces; see `suggestCore.ts`.
  */
 import type { EditorState, Extension, Transaction } from '@codemirror/state'
-import { syntaxTree } from '@codemirror/language'
+import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import { maskComments, readBraceArg } from '../../shared/layout'
 import { isHighlightable, scanReviewMarks } from '../../shared/review'
 import { type SuggestDialect, type SuggestPiece, rewriteSuggestion, suggestExtension } from './suggestCore'
@@ -40,7 +40,10 @@ export function isProsePosition(state: EditorState, pos: number): boolean {
   const doc = state.doc.toString()
   const begin = doc.indexOf('\\begin{document}')
   if (begin !== -1 && pos <= begin + '\\begin{document}'.length) return false
-  let node = syntaxTree(state).resolveInner(pos, 0)
+  // The editor parses long documents in the background, and an unread citation key would pass for
+  // text. Finish the parse here, however long it takes: later edits reuse it.
+  const tree = ensureSyntaxTree(state, state.doc.length, Infinity) ?? syntaxTree(state)
+  const node = tree.resolveInner(pos, 0)
   for (let cur: typeof node | null = node; cur; cur = cur.parent) {
     if (MATH_NODES.has(cur.name) || cur.name === 'Comment') return false
     if (cur.name === 'BracketGroup' && pos > cur.from && pos < cur.to) return false
@@ -54,7 +57,6 @@ export function isProsePosition(state: EditorState, pos: number): boolean {
       }
     }
   }
-  void node
   return true
 }
 
