@@ -14,7 +14,6 @@ import { applyTypstPageSetup, parseTypstPageSetup } from '../src/shared/typstPag
 import {
   acceptTypstMark,
   editTypstCommentChange,
-  isAllowedTypstSuggestEdit,
   rejectTypstMark,
   replyTypstChange,
   scanTypstReviewMarks,
@@ -284,13 +283,6 @@ describe('Typst @preview/zebra-mark review, Suggest mode & JSON grammar (Phase 4
 
     const reply = replyTypstChange(threads[0], 'CA', 'Looks good')
     expect(reply.insert).toBe('#comment(by: "CA")[Looks good]')
-
-    // Suggest-only edit enforcement
-    expect(isAllowedTypstSuggestEdit('Hello world', 'Hello #add(by: "CA")[new ]world')).toBe(true)
-    expect(
-      isAllowedTypstSuggestEdit('Hello', '#import "@preview/zebra-mark:0.1.0": *\nHello')
-    ).toBe(true)
-    expect(isAllowedTypstSuggestEdit('Hello world', 'Hello universe')).toBe(false)
   })
 
   it('rewrites typing, deletions, and replacements in Typst Suggest mode', () => {

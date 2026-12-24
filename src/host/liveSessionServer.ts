@@ -27,11 +27,10 @@ import {
 } from '../shared/pqCrypto'
 import { reviewSetupChanges, scanReviewMarks } from '../shared/review'
 import type { StyleRulePack } from '../shared/styleRules'
-import { keepsOriginal, settlesSuggestions } from '../shared/suggestions'
+import { checkSuggestOnlyEdit } from '../shared/suggestions'
 import {
   TYPST_REVIEW_PREAMBLE,
   hasTypstReviewSetup,
-  isAllowedTypstSuggestEdit,
   scanTypstReviewMarks,
 } from '../shared/typstReview'
 
@@ -207,40 +206,6 @@ interface InternalPeer {
   stats: PeerEditStats
   cursor: number
   anchor: number
-}
-
-/**
- * Server-side enforcement for `role === 'suggest'`: checks that the edited span
- * introduces or modifies a `changes`-package review mark (`\added`, `\deleted`,
- * `\replaced`, `\highlight`, `\comment`, `\definechangesauthor`, `\usepackage{changes}`)
- * rather than silently rewriting plain body prose.
- */
-export function isAllowedSuggestEdit(prevText: string, nextText: string): boolean {
-  if (prevText === nextText) return true
-  let prefix = 0
-  const minLen = Math.min(prevText.length, nextText.length)
-  while (prefix < minLen && prevText.charCodeAt(prefix) === nextText.charCodeAt(prefix)) {
-    prefix++
-  }
-  let prevEnd = prevText.length
-  let nextEnd = nextText.length
-  while (
-    prevEnd > prefix &&
-    nextEnd > prefix &&
-    prevText.charCodeAt(prevEnd - 1) === nextText.charCodeAt(nextEnd - 1)
-  ) {
-    prevEnd--
-    nextEnd--
-  }
-  const inserted = nextText.slice(prefix, nextEnd)
-  const deleted = prevText.slice(prefix, prevEnd)
-  const reviewCmdRe = /\\(?:added|deleted|replaced|highlight|comment|definechangesauthor)\b|\\usepackage(?:\[[^\]]*\])?\{changes\}/
-  if (reviewCmdRe.test(inserted) || reviewCmdRe.test(deleted)) return true
-
-  const ctxStart = Math.max(0, prefix - 160)
-  const ctxEnd = Math.min(nextText.length, nextEnd + 40)
-  const surrounding = nextText.slice(ctxStart, ctxEnd)
-  return reviewCmdRe.test(surrounding)
 }
 
 const MAX_FRAME_BYTES = 1024 * 1024 // 1 MB
@@ -1019,17 +984,13 @@ export class LiveSessionServer {
             if (prevText === candidateText) continue
             const isTypst = relPath.toLowerCase().endsWith('.typ')
             const scan = isTypst ? scanTypstReviewMarks : scanReviewMarks
-            const allowed =
-              (isTypst
-                ? isAllowedTypstSuggestEdit(prevText, candidateText)
-                : isAllowedSuggestEdit(prevText, candidateText)) ||
-              keepsOriginal(prevText, candidateText, scan)
-            if (!allowed || settlesSuggestions(prevText, candidateText, scan, peer.info.authorId)) {
+            const verdict = checkSuggestOnlyEdit(prevText, candidateText, scan, peer.info.authorId)
+            if (verdict !== 'ok') {
               // The guest already shows the edit, so send the session as it stands to undo it there
               peer.resyncing = true
               this.sendEncrypted(peer, {
                 type: 'rejected_edit',
-                reason: allowed
+                reason: verdict === 'settles'
                   ? 'Only the host and editors can accept or reject suggestions.'
                   : 'You can suggest changes here, but not edit the text directly.',
                 state: Buffer.from(Y.encodeStateAsUpdate(this.ydoc)).toString('base64'),

@@ -15,6 +15,7 @@ import { type SuggestDialect, type SuggestPiece, rewriteSuggestion, suggestExten
 
 export {
   type SuggestState,
+  awaitsMarkup,
   getSuggestState,
   setSuggestEffect,
   suggestField,
@@ -26,7 +27,7 @@ const TEXT_ARG_COMMANDS = new Set([
   '\\textbf', '\\textit', '\\emph', '\\underline', '\\textsc', '\\texttt', '\\textsf', '\\textrm',
   '\\part', '\\chapter', '\\section', '\\subsection', '\\subsubsection', '\\paragraph',
   '\\part*', '\\chapter*', '\\section*', '\\subsection*', '\\subsubsection*', '\\paragraph*',
-  '\\caption', '\\footnote', '\\title', '\\author', '\\item', '\\added', '\\textcolor',
+  '\\caption', '\\footnote', '\\title', '\\author', '\\item', '\\added', '\\highlight', '\\textcolor',
 ])
 
 const MATH_NODES = new Set(['DisplayMathDollar', 'DisplayMathBracket', 'InlineMathDollar', 'InlineMathParen'])

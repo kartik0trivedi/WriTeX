@@ -248,32 +248,3 @@ export function replyTypstChange(
   const prefix = authorId ? `(by: "${authorId}")` : ''
   return { from: thread.to, to: thread.to, insert: `#comment${prefix}[${safe}]` }
 }
-
-/**
- * Server-side enforcement for Typst `role === 'suggest'`: checks that the edited span
- * only introduces or modifies `@preview/zebra-mark` review calls or its import.
- */
-export function isAllowedTypstSuggestEdit(prevText: string, nextText: string): boolean {
-  if (prevText === nextText) return true
-  let prefix = 0
-  const minLen = Math.min(prevText.length, nextText.length)
-  while (prefix < minLen && prevText.charCodeAt(prefix) === nextText.charCodeAt(prefix)) {
-    prefix++
-  }
-  let prevEnd = prevText.length
-  let nextEnd = nextText.length
-  while (
-    prevEnd > prefix &&
-    nextEnd > prefix &&
-    prevText.charCodeAt(prevEnd - 1) === nextText.charCodeAt(nextEnd - 1)
-  ) {
-    prevEnd--
-    nextEnd--
-  }
-  const winStart = Math.max(0, prefix - 64)
-  const winEnd = Math.min(nextText.length, nextEnd + 64)
-  const windowSlice = nextText.slice(winStart, winEnd)
-  return /#(?:add|del|replace|hl|comment)(?=[(\[])|#import\s+"@preview\/zebra-mark:/.test(
-    windowSlice
-  )
-}

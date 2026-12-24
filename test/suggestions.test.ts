@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { LiveSessionClient } from '../src/host/liveSessionClient'
 import { LiveSessionServer } from '../src/host/liveSessionServer'
 import { scanReviewMarks } from '../src/shared/review'
-import { groupSuggestions, resolveSuggestion, settlesSuggestions } from '../src/shared/suggestions'
+import { checkSuggestOnlyEdit, groupSuggestions, originalText, resolveSuggestion } from '../src/shared/suggestions'
 import { scanTypstReviewMarks } from '../src/shared/typstReview'
 import { getWebviewDialect } from '../src/webview/dialect/registry'
 import { setSuggestEffect } from '../src/webview/latex/suggestMode'
@@ -79,17 +79,91 @@ describe('hidden suggestion markup', () => {
   })
 })
 
-describe('suggest-only guests', () => {
-  const settles = (prev: string, next: string) => settlesSuggestions(prev, next, scanReviewMarks, 'CA')
+describe('typing around existing marks in suggest mode', () => {
+  const type = (doc: string, at: string, insert: string) =>
+    run(editor(doc, 'latex', true), { changes: { from: doc.indexOf(at), insert }, userEvent: 'input.type' })
 
-  it('may withdraw their own suggestions but settle no others', () => {
-    const own = 'a \\replaced[id=CA]{new}{old} b'
-    expect(settles(own, 'a old b')).toBe(false)
-    expect(settles(own, 'a new b')).toBe(true)
-    const other = 'a \\added[id=KT]{new} b'
-    expect(settles(other, 'a  b')).toBe(true)
-    expect(settles(other, 'a new b')).toBe(true)
-    expect(settles('a b', 'a \\added[id=CA]{x} b')).toBe(false)
+  it('is tracked inside commented text', () => {
+    const doc = 'a \\highlight[id=CA, comment={c}]{one two} b'
+    expect(type(doc, 'two', 'x')).toBe('a \\highlight[id=CA, comment={c}]{one \\added[id=KT]{x}two} b')
+  })
+
+  it('goes after struck-out text', () => {
+    expect(type('a \\deleted[id=CA]{one two} b', 'two', 'x')).toBe('a \\deleted[id=CA]{one two}\\added[id=KT]{x} b')
+    const replaced = type('a \\replaced[id=CA]{new}{one two} b', 'two', 'x')
+    expect(replaced).toBe('a \\replaced[id=CA]{new}{one two}\\added[id=KT]{x} b')
+    expect(originalText(replaced, scanReviewMarks)).toBe('a one two b')
+  })
+})
+
+describe('suggest-only guests', () => {
+  const check = (prev: string, next: string, scan = scanReviewMarks) =>
+    checkSuggestOnlyEdit(prev, next, scan, 'CA')
+
+  it('may suggest, comment, and withdraw their own suggestions', () => {
+    const prev = 'The quick brown fox.'
+    expect(check(prev, 'The quick \\added[id=CA]{red }brown fox.')).toBe('ok')
+    expect(check(prev, 'The \\replaced[id=CA]{slow}{quick} brown fox.')).toBe('ok')
+    expect(check(prev, 'The quick \\highlight[id=CA, comment={Check}]{brown} fox.')).toBe('ok')
+    expect(check('Hello world', 'Hello #add(by: "CA")[new ]world', scanTypstReviewMarks)).toBe('ok')
+    expect(check('a \\replaced[id=CA]{new}{old} b', 'a old b')).toBe('ok')
+    // Several paragraphs, and taking them back
+    const pasted = 'The quick \\added[id=CA]{one}\n\n\\item \\added[id=CA]{two}brown fox.'
+    expect(check(prev, pasted)).toBe('ok')
+    expect(check(pasted, prev)).toBe('ok')
+  })
+
+  it('may not accept suggestions or remove other people\'s', () => {
+    expect(check('a \\replaced[id=CA]{new}{old} b', 'a new b')).toBe('settles')
+    expect(check('a \\added[id=KT]{new} b', 'a  b')).toBe('settles')
+    expect(check('a \\added[id=KT]{new} b', 'a new b')).toBe('settles')
+  })
+
+  it('may not change the text, however close to a suggestion or comment', () => {
+    expect(check('The quick fox.', 'The slow fox.')).toBe('edits')
+    expect(check('a \\added[id=CA]{new} b', 'x \\added[id=CA]{new} b')).toBe('edits')
+    expect(check('a \\deleted[id=CA]{old} b', 'a \\deleted[id=CA]{odd} b')).toBe('edits')
+    expect(check('a \\highlight[id=CA, comment={c}]{one} b', 'a \\highlight[id=CA, comment={c}]{two} b')).toBe('edits')
+    expect(check('a b', 'a x\\added[id=CA]{new} b')).toBe('edits')
+    expect(check('one\n\ntwo', 'one two')).toBe('edits')
+    expect(check('a #del(by: "CA")[old] b', 'c #del(by: "CA")[old] b', scanTypstReviewMarks)).toBe('edits')
+  })
+
+  it('never have ordinary typing in suggest mode refused', () => {
+    const cases = {
+      latex: 'Intro text here.\n\n\\section{One}\nSome \\highlight[id=KT, comment={why}]{noted phrase} and \\deleted[id=KT]{struck words} or \\replaced[id=KT]{fresh}{stale words} end.\n\nLast \\added[id=CA]{mine} line.',
+      typst: 'Intro text here.\n\n= One\nSome #comment(by: "KT", on: [noted phrase])[why] and #del(by: "KT")[struck words] or #replace(by: "KT")[stale words][fresh] end.\n\nLast #add(by: "CA")[mine] line.',
+    }
+    let seed = 7
+    const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n
+    const inserts = ['x', 'two words', 'é', 'p\n\nq']
+    for (const [dialect, doc] of Object.entries(cases) as Array<['latex' | 'typst', string]>) {
+      const scan = dialect === 'latex' ? scanReviewMarks : scanTypstReviewMarks
+      const words = [...doc.matchAll(/text|noted|phrase|struck|words|fresh|stale|end|mine|line|One/g)]
+      for (let i = 0; i < 400; i++) {
+        let state = editor(doc, dialect, true).update({
+          effects: setSuggestEffect.of({ on: true, author: 'CA' }),
+        }).state
+        const word = words[random(words.length)]
+        const from = word.index + random(word[0].length)
+        const to = random(2) ? from : from + 1 + random(word.index + word[0].length - from)
+        let anchor = from
+        for (let step = 0; step < 3; step++) {
+          const typing = step > 0 || from === to || random(2) === 1
+          const before = state.doc.toString()
+          state = state.update({
+            changes: { from: anchor, to: step === 0 ? to : anchor, insert: typing ? inserts[random(inserts.length)] : '' },
+            userEvent: typing ? 'input.type' : 'delete.selection',
+          }).state
+          const after = state.doc.toString()
+          const label = JSON.stringify([before, after])
+          // Emptying someone else's insertion withdraws it, which only they and the host may do
+          if (check(before, after, scan) !== 'settles') expect(check(before, after, scan), label).toBe('ok')
+          else expect(before).toContain('fresh')
+          anchor = state.selection.main.head
+        }
+      }
+    }
   })
 
   for (const [fileName, mark] of [
@@ -135,11 +209,17 @@ describe('suggest-only guests', () => {
         expect(shown).toBe(initial)
         expect(reasons).toHaveLength(1)
 
+        const near = initial.replace('Start.', 'Begin.')
+        guest.applyLocalText(near)
+        await settle()
+        expect([hostText, shown]).toEqual([initial, initial])
+        expect(reasons).toHaveLength(2)
+
         const withdrawn = initial.replace(mark('CA'), '')
         guest.applyLocalText(withdrawn)
         await settle()
         expect(hostText).toBe(withdrawn)
-        expect(reasons).toHaveLength(1)
+        expect(reasons).toHaveLength(2)
 
         server.applyHostText(withdrawn.replace('Start.', 'Begin.'))
         await settle()

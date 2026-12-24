@@ -26,7 +26,7 @@ import {
   removeRemoteCursorEffect,
   setRemoteCursorEffect,
 } from './latex/remoteCursors'
-import { getSuggestState, setSuggestEffect, untrackedEdit } from './latex/suggestMode'
+import { awaitsMarkup, getSuggestState, setSuggestEffect, untrackedEdit } from './latex/suggestMode'
 import { suggestionMarkup } from './latex/suggestionState'
 import { getMarkerState, setMarkerStateEffect } from './latex/layoutMarkers'
 import {
@@ -306,7 +306,9 @@ function mountEditor(
           scheduleLayoutReport()
         }
         if (update.docChanged && !applyingExternal) {
-          vscode.postMessage({ type: 'edit', ...sync.local(update.changes) })
+          // The host refuses text a suggest-only guest has not marked up, so wait for the markup
+          if (suggestOnly && awaitsMarkup(update.state)) sync.hold(update.changes)
+          else vscode.postMessage({ type: 'edit', ...sync.local(update.changes) })
           const touchedLabel = changesToList(update.changes).some(
             (c) => c.insert.includes('label') || c.insert.includes('}')
           )
@@ -316,6 +318,11 @@ function mountEditor(
           }
           starterStrip?.update()
           statusFooter?.scheduleUpdate()
+        }
+
+        if (!awaitsMarkup(update.state)) {
+          const held = sync.release()
+          if (held) vscode.postMessage({ type: 'edit', ...held })
         }
 
         if (update.transactions.some((tr) => tr.effects.some((e) => e.is(untrackedEdit)))) {

@@ -63,45 +63,72 @@ export function markupRanges(mark: ReviewMark): Array<{ from: number; to: number
 }
 
 /** The text with every suggestion rejected and every comment removed. */
-function originalText(text: string, scan: Scan): string {
+export function originalText(text: string, scan: Scan): string {
   let out = text
+  // Marks inside a deletion or a highlight come to the surface one level at a time
   for (let depth = 0; depth < 20; depth++) {
     const marks = scan(out)
     if (marks.length === 0) break
-    for (const c of resolveAll(marks, false).reverse()) {
-      out = out.slice(0, c.from) + c.insert + out.slice(c.to)
+    let next = ''
+    let pos = 0
+    for (const c of resolveAll(marks, false)) {
+      next += out.slice(pos, c.from) + c.insert
+      pos = c.to
     }
+    out = next + out.slice(pos)
   }
   return out
 }
 
-function countByAuthor(text: string, scan: Scan): Map<string, number> {
+/** Paragraph breaks, row ends, `&`, `\item` and empty headings: what stays between tracked pieces. */
+const STRUCTURE_ONLY =
+  /^(?:\s|&|\\\\\*?(?:\[[\d.]*[a-z]*\])?|\\item(?![a-zA-Z])|\\par(?![a-zA-Z])|\\(?:part|chapter|(?:sub){0,2}section|(?:sub)?paragraph)\*?\s*\{\s*\})*$/
+
+/** The part of each text that differs. */
+function difference(a: string, b: string): [string, string] {
+  const min = Math.min(a.length, b.length)
+  let from = 0
+  while (from < min && a[from] === b[from]) from++
+  let end = 0
+  while (end < min - from && a[a.length - 1 - end] === b[b.length - 1 - end]) end++
+  return [a.slice(from, a.length - end), b.slice(from, b.length - end)]
+}
+
+function countByAuthor(marks: ReviewMark[]): Map<string, number> {
   const counts = new Map<string, number>()
-  for (const mark of scan(text).filter(isSuggestion)) {
+  for (const mark of marks.filter(isSuggestion)) {
     counts.set(mark.author ?? '', (counts.get(mark.author ?? '') ?? 0) + 1)
   }
   return counts
 }
 
 /**
- * True when an edit settles suggestions its author may not settle: it removes someone else's, or
- * removes their own while keeping its effect (accepting it). Withdrawing your own is fine.
+ * Checks an edit by a guest who may only suggest. Rejecting every suggestion must still give the
+ * same text as before, and nobody else's suggestions may disappear.
+ *  - `settles`: accepts a suggestion, or removes someone else's
+ *  - `edits`: changes the text itself
  */
-export function settlesSuggestions(prev: string, next: string, scan: Scan, authorId: string): boolean {
-  const before = countByAuthor(prev, scan)
-  const after = countByAuthor(next, scan)
-  let removedOwn = false
+export function checkSuggestOnlyEdit(
+  prev: string,
+  next: string,
+  scan: Scan,
+  authorId: string
+): 'ok' | 'settles' | 'edits' {
+  const marksBefore = scan(prev)
+  const marksAfter = scan(next)
+  const before = countByAuthor(marksBefore)
+  const after = countByAuthor(marksAfter)
+  let removed = false
   for (const [author, count] of before) {
     if ((after.get(author) ?? 0) >= count) continue
-    if (author !== authorId) return true
-    removedOwn = true
+    if (author !== authorId) return 'settles'
+    removed = true
   }
-  if (!removedOwn) return false
-  const words = (text: string) => originalText(text, scan).replace(/\s+/g, '')
-  return words(prev) !== words(next)
-}
-
-/** True when an edit changes suggestions and comments only, e.g. withdraws one. */
-export function keepsOriginal(prev: string, next: string, scan: Scan): boolean {
-  return originalText(prev, scan) === originalText(next, scan)
+  const [was, now] = difference(originalText(prev, scan), originalText(next, scan))
+  if (was === now) return 'ok'
+  // Suggestions across paragraphs or cells come (and go) together with the breaks between them
+  const breaksOnly =
+    (was.trim() === '' && STRUCTURE_ONLY.test(now)) || (now.trim() === '' && STRUCTURE_ONLY.test(was))
+  if (breaksOnly && marksBefore.length !== marksAfter.length) return 'ok'
+  return removed ? 'settles' : 'edits'
 }

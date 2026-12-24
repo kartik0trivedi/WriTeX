@@ -23,7 +23,6 @@ import {
 import { LiveSessionClient } from '../src/host/liveSessionClient'
 import {
   LiveSessionServer,
-  isAllowedSuggestEdit,
   isTailscaleIpv4,
   parseJoinCode,
 } from '../src/host/liveSessionServer'
@@ -239,13 +238,6 @@ describe('LiveSessionServer & LiveSessionClient (WebSocket + Yjs)', () => {
     guestOut.channel.destroy()
     hostChan2.destroy()
     badGuest.channel.destroy()
-  })
-
-  it('enforces suggest-only role server-side', () => {
-    const prev = 'The quick brown fox.'
-    expect(isAllowedSuggestEdit(prev, 'The quick \\added[id=CA]{red }brown fox.')).toBe(true)
-    expect(isAllowedSuggestEdit(prev, 'The quick \\highlight[id=CA, comment={Check}]{brown} fox.')).toBe(true)
-    expect(isAllowedSuggestEdit(prev, 'The slow brown fox.')).toBe(false)
   })
 
   it('recognizes Tailscale 100.64.0.0/10 IPv4 addresses accurately', () => {

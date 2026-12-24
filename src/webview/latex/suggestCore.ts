@@ -10,6 +10,7 @@ import {
   EditorSelection,
   EditorState,
   type Extension,
+  Facet,
   StateEffect,
   StateField,
   type Transaction,
@@ -35,6 +36,13 @@ export const suggestField = StateField.define<SuggestState>({
     return value
   },
 })
+
+const composingFacet = Facet.define<boolean, boolean>({ combine: (values) => values.some(Boolean) })
+
+/** True while composed text (e.g. an accented letter) is in the document but not marked up yet. */
+export function awaitsMarkup(state: EditorState): boolean {
+  return state.facet(composingFacet)
+}
 
 export function getSuggestState(state: EditorState): SuggestState {
   return state.field(suggestField, false) ?? { on: false, author: 'ME' }
@@ -105,9 +113,13 @@ function trackReplacement(
   return { insert: deleted.insert + added.insert, cursor: deleted.insert.length + added.cursor }
 }
 
-const inBody = (mark: ReviewMark, from: number, to: number) => from > mark.body.from && to < mark.body.to
+const within = (span: { from: number; to: number } | undefined, from: number, to: number) =>
+  span !== undefined && from > span.from && to < span.to
+const inBody = (mark: ReviewMark, from: number, to: number) => within(mark.body, from, to)
+/** Text shown struck through. */
+const struck = (mark: ReviewMark) => (mark.kind === 'deleted' ? mark.body : mark.old)
 
-/** Inside my own addition, or inside any mark's markup: edited as it is. */
+/** Inside an addition, or inside any mark's markup: edited as it is. Commented text is not. */
 function editedDirectly(
   dialect: SuggestDialect,
   state: EditorState,
@@ -116,7 +128,7 @@ function editedDirectly(
   to: number
 ): boolean {
   return (
-    marks.some((m) => from > m.from && to < m.to) ||
+    marks.some((m) => within(m, from, to) && !(m.kind === 'highlight' && inBody(m, from, to))) ||
     !dialect.isProse(state, from) ||
     !dialect.isProse(state, to)
   )
@@ -206,10 +218,25 @@ function extendMark(
   const mine = (m: ReviewMark, kind: ReviewMark['kind']) => m.kind === kind && m.author === author
   const backward = tr.isUserEvent('delete.backward')
 
-  // Deleting inside an existing deletion just moves the cursor
-  const inAddition = marks.some((m) => mine(m, 'added') && inBody(m, from, to))
-  if (text === '' && !inAddition && marks.some((m) => m.kind === 'deleted' && inBody(m, from, to))) {
-    return { selection: { anchor: backward ? from : to }, scrollIntoView: true }
+  // Struck-out text stays as it was: deleting just moves the cursor, and typing goes after it
+  const deletion = marks.filter((m) => within(struck(m), from, to)).pop()
+  const inAddition = marks.some(
+    (m) =>
+      (m.kind === 'added' || m.kind === 'replaced') &&
+      inBody(m, from, to) &&
+      (!deletion || m.from > deletion.from)
+  )
+  if (deletion && !inAddition) {
+    if (text === '') return { selection: { anchor: backward ? from : to }, scrollIntoView: true }
+    const added = wrapPieces(dialect, text, dialect.addedOpen(author))
+    if (added) {
+      return {
+        changes: { from: deletion.to, insert: added.insert },
+        selection: { anchor: deletion.to + added.cursor },
+        scrollIntoView: true,
+        userEvent: 'input.writex.suggest',
+      }
+    }
   }
   if (editedDirectly(dialect, state, marks, from, to)) return null
 
@@ -289,6 +316,7 @@ function compositionField(dialect: SuggestDialect): StateField<Composition | nul
           doc.sliceString(start, value.from) + value.oldText + doc.sliceString(value.to, end),
       }
     },
+    provide: (field) => composingFacet.from(field, (value) => value !== null),
   })
 }
 

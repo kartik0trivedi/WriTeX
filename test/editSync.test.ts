@@ -5,6 +5,7 @@ import {
   type ExternalPayload,
   HostFileMerge,
   SyncClient,
+  SyncHost,
   applyToString,
   changesToList,
   diffChange,
@@ -265,5 +266,27 @@ describe('diffChange', () => {
     expect(changesToList(change)).toEqual([{ from: 4, to: 4, insert: 'big ' }])
     expect(change.mapPos(8)).toBe(12)
     expect(diffChange('same', 'same').empty).toBe(true)
+  })
+})
+
+describe('edits held back while text is being composed', () => {
+  it('are sent as one edit that already includes outside changes', () => {
+    const host = new SyncHost(1, 'one two')
+    const client = new SyncClient(1)
+    let screen = 'one two'
+    const type = (from: number, to: number, insert: string) => {
+      const set = ChangeSet.of({ from, to, insert }, screen.length)
+      screen = applyToString(set, screen)
+      return set
+    }
+    client.hold(type(3, 3, '´'))
+    screen = applyToString(client.remote(host.external('zero one two')), screen)
+    client.hold(type(8, 9, 'é'))
+    const sent = client.local(type(9, 9, '!'))
+    const prepared = host.prepare(sent)!
+    host.commit(prepared)
+    expect(host.text).toBe('zero oneé! two')
+    expect(screen).toBe(host.text)
+    expect(client.release()).toBeNull()
   })
 })

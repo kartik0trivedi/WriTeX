@@ -132,10 +132,22 @@ export class SyncClient {
   private seq = 0
   private rev = 0
   private pending: Array<{ seq: number; changes: ChangeSet }> = []
+  private held: ChangeSet | null = null
 
   constructor(readonly epoch: number) {}
 
-  local(changes: ChangeSet): EditPayload {
+  /** Keeps an edit back; it is sent together with the next one, or by `release`. */
+  hold(changes: ChangeSet): void {
+    this.held = this.held ? this.held.compose(changes) : changes
+  }
+
+  release(): EditPayload | null {
+    return this.held && this.local(ChangeSet.empty(this.held.newLength))
+  }
+
+  local(edit: ChangeSet): EditPayload {
+    const changes = this.held ? this.held.compose(edit) : edit
+    this.held = null
     this.seq += 1
     this.pending.push({ seq: this.seq, changes })
     return { epoch: this.epoch, seq: this.seq, rev: this.rev, changes: changes.toJSON() }
@@ -154,6 +166,11 @@ export class SyncClient {
       changes = changes.map(p.changes, true)
       return rebased
     })
+    if (this.held) {
+      const held = this.held
+      this.held = held.map(changes)
+      changes = changes.map(held, true)
+    }
     this.rev = message.rev
     return changes
   }

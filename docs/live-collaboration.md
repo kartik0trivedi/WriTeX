@@ -20,7 +20,7 @@ During a Live Session, the **Host's** local files remain the source of truth, an
 5. WriTeX copies a one-time join link to your clipboard. Send it to your co-authors.
 6. When someone requests to join, VS Code shows an approval prompt:
    - **Admit (Edit):** Can edit text, add/reply to comments, and toggle Suggest mode.
-   - **Admit (Suggest Only):** Can only add comments and tracked suggestions (`\added`, `\deleted`, `\replaced`, `\highlight`, `\comment`), enforced by the Host. Guests can withdraw their own suggestions, but not accept any or remove anyone else's.
+   - **Admit (Suggest Only):** Can only add comments and tracked suggestions (`\added`, `\deleted`, `\replaced`, `\highlight`, `\comment`), enforced by the Host: rejecting every suggestion must give back the original text, so any direct edit is refused and undone. Guests can withdraw their own suggestions, but not accept any or remove anyone else's.
    - **Deny:** Rejects the request immediately.
 
 Click **Stop Session** at any time to disconnect all guests, close any tunnel, and discard the session token.
