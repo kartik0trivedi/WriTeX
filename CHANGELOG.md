@@ -4,7 +4,11 @@ All notable changes to **WriTeX** are documented in this file.
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-24
+
 ### Added
+- **PDF sync (SyncTeX):** Jump from your place in the editor to the matching place in the PDF.
+- **Git visual diff:** Compare the document with an earlier Git version, shown on the page without adding any markup to the file.
 - **Accept or reject suggestions on the page:** Hover over a tracked change, or put the cursor in it, for a small popover with **Accept**, **Reject**, and arrows to the previous and next suggestion. After each decision it moves on to the next one. In Simple markup, click the change bar. Works for LaTeX and Typst.
 
 ### Changed

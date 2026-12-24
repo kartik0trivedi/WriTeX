@@ -32,3 +32,6 @@ examples/
 *.snm
 *.vrb
 *.xdv
+
+# Local Stata MCP logs
+.statamcp/
