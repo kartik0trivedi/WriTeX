@@ -35,3 +35,5 @@ examples/
 
 # Local Stata MCP logs
 .statamcp/
+
+vvritex.code-workspace
