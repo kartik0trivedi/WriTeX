@@ -7,8 +7,9 @@ All notable changes to **WriTeX** are documented in this file.
 ## [0.6.4] - 2026-12-24
 
 ### Added
-- **PDF sync (SyncTeX):** Jump from your place in the editor to the matching place in the PDF.
-- **Git visual diff:** Compare the document with an earlier Git version, shown on the page without adding any markup to the file.
+- **PDF sync (SyncTeX):** Press `Cmd/Ctrl+Alt+J`, or the target button in the top bar, to jump from the cursor to the matching place in the PDF. For `.tex` files it uses LaTeX Workshop when installed, otherwise the `synctex` command. Works for Typst through Tinymist.
+- **Git visual diff:** In the sidebar's Review pane, compare the document with the last commit, a branch, or a recent commit. Changes show on the page without adding any markup to the file, and each one can be reverted with ↺.
+- **Typewriter mode:** Keeps the line you are typing on near the middle of the window. Turn it on from the top bar or footer, or by default with `writex.typewriterMode`.
 - **Accept or reject suggestions on the page:** Hover over a tracked change, or put the cursor in it, for a small popover with **Accept**, **Reject**, and arrows to the previous and next suggestion. After each decision it moves on to the next one. In Simple markup, click the change bar. Works for LaTeX and Typst.
 
 ### Changed
@@ -28,7 +29,6 @@ All notable changes to **WriTeX** are documented in this file.
 - **Tables:** Column specs with nested braces (`@{}`, `p{3cm}`, `>{…}`, `*{n}{…}`) are read correctly, and **+ Col** keeps them intact. `\cmidrule`, `\addlinespace`, and similar commands are no longer shown as cell text. Clicking in and out of a cell never changes the file, cells containing a `%` comment open as source, and a half-typed cell survives an edit elsewhere in the document.
 - **Suggest mode tracks more edits:** Deleting or pasting across paragraphs, list items, headings, and table cells is tracked piece by piece; Replace All, drag-and-drop, and accented letters are tracked too. When an edit cannot be tracked, the editor says so.
 - **Page Setup changes only the setting you pick:** Custom margins, class options, commented-out lines, and spacing commands inside your own definitions are left alone, as are other `#set` arguments in Typst. Margin presets now replace `left=`/`right=`/`top=`/`bottom=` options, which used to override them.
-- **Git comparison:** Changes to non-breaking spaces are shown and can be reverted.
 
 ## [0.6.0] - 2026-12-23
 
