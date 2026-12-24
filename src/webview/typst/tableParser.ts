@@ -1,4 +1,5 @@
 import { EditorView, WidgetType } from '@codemirror/view'
+import { openCellInput, registerCell } from '../ui/cellInput'
 import type { ColAlign, ParsedTableCell, ParsedTableRow } from '../latex/widgets/tableWidget'
 
 export interface ParsedTypstTable {
@@ -74,6 +75,7 @@ function extractBracketCell(
       offset: openBracket + 1,
       from: openBracket + 1,
       to: closeBracket,
+      hasComment: /(?:^|[^:])\/\/|\/\*/.test(raw),
     }
   }
   return null
@@ -201,6 +203,10 @@ export class TypstTableWidget extends WidgetType {
           this.openCellEditor(view, td, cell, flatIndex, flatCells)
         })
 
+        registerCell(td, cell.from, (draft) =>
+          this.openCellEditor(view, td, cell, flatIndex, flatCells, draft)
+        )
+
         tr.appendChild(td)
       })
       tbody.appendChild(tr)
@@ -261,30 +267,35 @@ export class TypstTableWidget extends WidgetType {
     td: HTMLTableCellElement,
     cell: ParsedTableCell,
     flatIndex: number,
-    flatCells: ParsedTableCell[]
+    flatCells: ParsedTableCell[],
+    draft?: string
   ): void {
     if (td.querySelector('input')) return
+    if (cell.hasComment) {
+      // Show the source instead, where the comment can be seen and kept
+      view.dispatch({ selection: { anchor: cell.from }, scrollIntoView: true })
+      view.focus()
+      return
+    }
     const input = document.createElement('input')
     input.type = 'text'
     input.className = 'wx-table-cell-input'
-    input.value = cell.raw
+    const editing = openCellInput({
+      view,
+      input,
+      cell,
+      draft,
+      restore: () => {
+        td.textContent = cell.raw.trim()
+      },
+    })
     td.textContent = ''
     td.appendChild(input)
     input.focus()
-    input.select()
+    if (draft === undefined) input.select()
 
-    let committed = false
     const commit = (moveDelta = 0) => {
-      if (committed) return
-      committed = true
-      const nextVal = input.value
-      if (nextVal !== cell.raw) {
-        view.dispatch({
-          changes: { from: cell.from, to: cell.to, insert: nextVal },
-        })
-      } else {
-        td.textContent = cell.raw.trim()
-      }
+      editing.commit()
       if (moveDelta !== 0) {
         const nextIdx = flatIndex + moveDelta
         if (nextIdx >= 0 && nextIdx < flatCells.length) {
@@ -300,8 +311,7 @@ export class TypstTableWidget extends WidgetType {
     input.addEventListener('keydown', (event) => {
       event.stopPropagation()
       if (event.key === 'Escape') {
-        committed = true
-        td.textContent = cell.raw.trim()
+        editing.cancel()
       } else if (event.key === 'Enter') {
         event.preventDefault()
         commit(0)
@@ -310,7 +320,6 @@ export class TypstTableWidget extends WidgetType {
         commit(event.shiftKey ? -1 : 1)
       }
     })
-    input.addEventListener('blur', () => commit(0))
   }
 
   ignoreEvent(): boolean {

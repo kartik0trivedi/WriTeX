@@ -1,5 +1,7 @@
 import { EditorView, WidgetType } from '@codemirror/view'
 import katex from 'katex'
+import { maskComments, readBraceArg } from '../../../shared/layout'
+import { openCellInput, registerCell } from '../../ui/cellInput'
 
 export type ColAlign = 'left' | 'center' | 'right'
 
@@ -13,6 +15,8 @@ export interface ParsedTableCell {
   from: number
   /** Exact editable end offset in the document. */
   to: number
+  /** Contains a `%` comment, which a one-line text box cannot hold. */
+  hasComment: boolean
 }
 
 export interface ParsedTableRow {
@@ -34,7 +38,19 @@ export function parseColSpec(spec: string): ColAlign[] {
   let i = 0
   while (i < spec.length) {
     const ch = spec[i]
-    if (ch === 'l') {
+    if (ch === '@' || ch === '!' || ch === '>' || ch === '<') {
+      // Spacing or formatting around a column, not a column
+      i = readBraceArg(spec, i + 1)?.to ?? i + 1
+    } else if (ch === '*') {
+      const count = readBraceArg(spec, i + 1)
+      const repeated = count && readBraceArg(spec, count.to)
+      if (repeated) {
+        const times = Math.min(50, Number.parseInt(count.text, 10) || 0)
+        const inner = parseColSpec(repeated.text)
+        for (let n = 0; n < times; n++) aligns.push(...inner)
+      }
+      i = repeated ? repeated.to : i + 1
+    } else if (ch === 'l') {
       aligns.push('left')
       i += 1
     } else if (ch === 'c') {
@@ -77,7 +93,7 @@ function splitUnescaped(text: string, delimiter: string): Array<{ slice: string;
         parts.push({ slice: text.slice(start, i), offset: start })
         i += 2
         // Skip optional spacing [4pt] after \\
-        const optMatch = /^[ \t]*\[[^\]]*\]/.exec(text.slice(i))
+        const optMatch = /^(?:\*?[ \t]*\[[^\]]*\]|\*)/.exec(text.slice(i))
         if (optMatch) i += optMatch[0].length
         start = i
         continue
@@ -103,91 +119,99 @@ function splitUnescaped(text: string, delimiter: string): Array<{ slice: string;
   return parts
 }
 
+/** Lines, spacing and row colours that sit between rows and are not part of any cell. */
+const RULE_SOURCE = String.raw`\\(?:(?:hline|toprule|midrule|bottomrule|addlinespace|morecmidrules|cmidrule|cline|hhline|specialrule|rowcolor|noalign|endhead|endfirsthead|endfoot|endlastfoot)(?![a-zA-Z]))(?:[ \t]*(?:\[[^\]]*\]|\([^)]*\)|\{[^{}]*\}))*`
+const LEADING_RULES_RE = new RegExp(String.raw`^(?:\s*${RULE_SOURCE})+`)
+
+interface TabularParts {
+  spec: string
+  /** Offset just before the closing brace of the column specification. */
+  specEnd: number
+  bodyStart: number
+  bodyEnd: number
+}
+
+/** Finds the column specification and body, allowing nested braces such as `@{}` and `p{3cm}`. */
+function splitTabular(rawTabular: string): TabularParts | null {
+  const begin = /^\\begin\{tabular(\*?)\}/.exec(rawTabular)
+  if (!begin) return null
+  let pos = begin[0].length
+  if (begin[1]) {
+    const width = readBraceArg(rawTabular, pos)
+    if (!width) return null
+    pos = width.to
+  }
+  const position = /^\s*\[[^\]]*\]/.exec(rawTabular.slice(pos))
+  if (position) pos += position[0].length
+  const spec = readBraceArg(rawTabular, pos)
+  const bodyEnd = rawTabular.lastIndexOf('\\end{tabular')
+  if (!spec || bodyEnd < spec.to) return null
+  return { spec: spec.text, specEnd: spec.to - 1, bodyStart: spec.to, bodyEnd }
+}
+
 /**
  * Parses a `\begin{tabular}{colspec} ... \end{tabular}` block into rows and cells,
  * preserving document offsets for click-to-edit navigation.
  */
 export function parseTabular(rawTabular: string, baseOffset = 0): ParsedTable | null {
-  const beginRe =
-    /^\\begin\{tabular\*?\}(?:\[[^\]]*\])?(?:\{[^}]*\})?\{([^}]*)\}/
-  const beginMatch = beginRe.exec(rawTabular)
-  if (!beginMatch) return null
+  const parts = splitTabular(rawTabular)
+  if (!parts) return null
 
-  const endIdx = rawTabular.lastIndexOf('\\end{tabular')
-  if (endIdx < beginMatch[0].length) return null
+  const alignments = parseColSpec(parts.spec)
+  // Comments become spaces of the same length, so offsets still match the document
+  const body = maskComments(rawTabular.slice(parts.bodyStart, parts.bodyEnd))
+  const bodyBase = baseOffset + parts.bodyStart
 
-  const alignments = parseColSpec(beginMatch[1])
-  const bodyStart = beginMatch[0].length
-  const body = rawTabular.slice(bodyStart, endIdx)
-
-  const rawRows = splitUnescaped(body, '\\\\')
   const rows: ParsedTableRow[] = []
   let pendingRuleAbove = false
 
-  const ruleRe = /\\(?:hline|toprule|midrule|bottomrule|cline\{[^}]*\})/g
+  for (const rawRow of splitUnescaped(body, '\\\\')) {
+    const leadingRules = LEADING_RULES_RE.exec(rawRow.slice)?.[0] ?? ''
+    const rowContent = rawRow.slice.slice(leadingRules.length)
 
-  for (const rawRow of rawRows) {
-    // Mask % comments with spaces of identical length so character offsets stay 1:1 with the document
-    const cleaned = rawRow.slice.replace(
-      /(^|[^\\])(%[^\n]*)/g,
-      (_m, pre: string, cmt: string) => pre + ' '.repeat(cmt.length)
-    )
-    const hasRule = ruleRe.test(cleaned)
-    ruleRe.lastIndex = 0
-
-    // Check if this row is purely rule commands & whitespace (e.g. trailing \bottomrule)
-    const withoutRules = cleaned.replace(ruleRe, '').trim()
-    if (!withoutRules) {
-      if (hasRule) {
+    // Only lines and spacing, e.g. a trailing \bottomrule
+    if (!rowContent.trim()) {
+      if (leadingRules) {
         if (rows.length > 0) rows[rows.length - 1].ruleBelow = true
         else pendingRuleAbove = true
       }
       continue
     }
 
-    // Detect if a rule appeared before the first cell text
-    const leadingRuleRe = /^[\s]*(?:\\(?:hline|toprule|midrule|bottomrule|cline\{[^}]*\})[\s]*)+/
-    const leadingRule = leadingRuleRe.exec(cleaned)
-    const ruleAbove = pendingRuleAbove || Boolean(leadingRule)
+    const ruleAbove = pendingRuleAbove || /rule|line(?!space)/.test(leadingRules)
     pendingRuleAbove = false
 
-    const rowOffsetDelta = leadingRule ? leadingRule[0].length : 0
-    const rowContent = leadingRule ? cleaned.slice(leadingRule[0].length) : cleaned
-
-    const rawCells = splitUnescaped(rowContent, '&')
-    const cells: ParsedTableCell[] = rawCells.map((part) => {
-      const cellBase = baseOffset + bodyStart + rawRow.offset + rowOffsetDelta + part.offset
-      // Strip trailing rule commands if any while preserving start offset
-      const stripped = part.slice.replace(ruleRe, '')
-      const trimmed = stripped.trim()
-      const leadWs = trimmed.length > 0 ? stripped.indexOf(trimmed) : Math.min(1, part.slice.length)
-      const cellFrom = cellBase + leadWs
-      const cellTo = cellFrom + trimmed.length
-
-      const mcMatch = /^(\\multicolumn\{(\d+)\}\{([^}]*)\}\{)([\s\S]*)(\})$/.exec(trimmed)
-      if (mcMatch) {
-        const mcAligns = parseColSpec(mcMatch[3])
-        const innerRaw = mcMatch[4]
-        const innerTrim = innerRaw.trim()
-        const innerLead = innerTrim.length > 0 ? innerRaw.indexOf(innerTrim) : 0
-        const innerFrom = cellFrom + mcMatch[1].length + innerLead
-        const innerTo = innerFrom + innerTrim.length
+    const cells = splitUnescaped(rowContent, '&').map((part): ParsedTableCell => {
+      const cellBase = rawRow.offset + leadingRules.length + part.offset
+      const cellAt = (from: number, to: number) => {
+        const raw = rawTabular.slice(parts.bodyStart + from, parts.bodyStart + to)
         return {
-          raw: innerTrim,
-          colSpan: Math.max(1, Number.parseInt(mcMatch[2], 10) || 1),
-          align: mcAligns[0],
-          offset: innerFrom,
-          from: innerFrom,
-          to: innerTo,
+          raw,
+          offset: bodyBase + from,
+          from: bodyBase + from,
+          to: bodyBase + to,
+          hasComment: raw !== body.slice(from, to),
         }
       }
-      return {
-        raw: trimmed,
-        colSpan: 1,
-        offset: cellFrom,
-        from: cellFrom,
-        to: cellTo,
+      const trimmed = part.slice.trim()
+      const lead = trimmed ? part.slice.indexOf(trimmed) : Math.min(1, part.slice.length)
+      const from = cellBase + lead
+
+      const multi = /^\\multicolumn\s*(?=\{)/.exec(trimmed)
+      const span = multi && readBraceArg(trimmed, multi[0].length)
+      const spec = span && readBraceArg(trimmed, span.to)
+      const content = spec && readBraceArg(trimmed, spec.to)
+      if (content && content.to === trimmed.length) {
+        const inner = content.text.trim()
+        const innerLead = inner ? content.text.indexOf(inner) : 0
+        const innerFrom = from + content.to - 1 - content.text.length + innerLead
+        return {
+          ...cellAt(innerFrom, innerFrom + inner.length),
+          colSpan: Math.max(1, Number.parseInt(span.text, 10) || 1),
+          align: parseColSpec(spec.text)[0],
+        }
       }
+      return { ...cellAt(from, from + trimmed.length), colSpan: 1 }
     })
 
     rows.push({ cells, ruleAbove, ruleBelow: false })
@@ -242,44 +266,33 @@ export function computeAddColChange(
   rawTabular: string,
   baseOffset: number
 ): { from: number; to: number; insert: string } | null {
-  const beginRe = /^(\\begin\{tabular\*?\}(?:\[[^\]]*\])?(?:\{[^}]*\})?\{)([^}]*)(\})/
-  const beginMatch = beginRe.exec(rawTabular)
-  if (!beginMatch) return null
+  const parts = splitTabular(rawTabular)
+  if (!parts) return null
+  const source = rawTabular.slice(parts.bodyStart, parts.bodyEnd)
+  const body = maskComments(source)
 
-  const endIdx = rawTabular.lastIndexOf('\\end{tabular')
-  if (endIdx < beginMatch[0].length) return null
-
-  const newBegin = `${beginMatch[1]}${beginMatch[2]}l${beginMatch[3]}`
-  const body = rawTabular.slice(beginMatch[0].length, endIdx)
-  const rawRows = splitUnescaped(body, '\\\\')
-  const ruleRe = /\\(?:hline|toprule|midrule|bottomrule|cline\{[^}]*\})/g
+  // Keep a closing `@{}` last: `lc@{}` becomes `lcl@{}`
+  const tail = /(?:\s*@\{[^{}]*\})?\s*$/.exec(parts.spec)?.[0].length ?? 0
+  const specPos = parts.specEnd - tail
 
   let rebuilt = ''
   let cursor = 0
-  for (let i = 0; i < rawRows.length; i++) {
-    const rawRow = rawRows[i]
-    // Preserve any separator (`\\` + optional `[4pt]`) between previous row and this one
-    if (rawRow.offset > cursor) {
-      rebuilt += body.slice(cursor, rawRow.offset)
-    }
-    const stripped = rawRow.slice.replace(/(^|[^\\])%[^\n]*/g, '$1').replace(ruleRe, '').trim()
-    if (stripped.length > 0) {
-      const trimmedEnd = rawRow.slice.replace(/[ \t]+$/, '')
-      const trailingSpaces = rawRow.slice.slice(trimmedEnd.length)
-      rebuilt += `${trimmedEnd} & ${trailingSpaces}`
-    } else {
-      rebuilt += rawRow.slice
-    }
-    cursor = rawRow.offset + rawRow.slice.length
+  for (const row of splitUnescaped(body, '\\\\')) {
+    const rules = LEADING_RULES_RE.exec(row.slice)?.[0].length ?? 0
+    const content = row.slice.slice(rules)
+    if (!content.trim()) continue
+    const lead = content.length - content.trimStart().length
+    // Before any trailing comment or line break, which would otherwise swallow the new cell
+    const end = row.offset + rules + Math.max(lead, content.trimEnd().length)
+    rebuilt += `${source.slice(cursor, end)} & `
+    cursor = end
   }
-  if (cursor < body.length) {
-    rebuilt += body.slice(cursor)
-  }
+  rebuilt += source.slice(cursor)
 
   return {
-    from: baseOffset,
-    to: baseOffset + endIdx,
-    insert: `${newBegin}${rebuilt}`,
+    from: baseOffset + specPos,
+    to: baseOffset + parts.bodyEnd,
+    insert: `l${rawTabular.slice(specPos, parts.bodyStart)}${rebuilt}`,
   }
 }
 
@@ -293,7 +306,8 @@ function escapeHtml(text: string): string {
 /**
  * Renders lightweight inline LaTeX inside a table cell (bold, italic, inline math, escapes).
  */
-function renderCellHtml(raw: string, macros: Record<string, string>): string {
+function renderCellHtml(source: string, macros: Record<string, string>): string {
+  const raw = maskComments(source)
   // Replace inline $...$ with KaTeX
   const parts: string[] = []
   const mathRe = /(?<!\\)\$([^$\n]+?)(?<!\\)\$/g
@@ -372,55 +386,49 @@ export class TableWidget extends WidgetType {
     const tbody = document.createElement('tbody')
     const cellElements: Array<Array<{ td: HTMLTableCellElement; cell: ParsedTableCell; align: ColAlign }>> = []
 
-    const startEditing = (rowIdx: number, cellIdx: number) => {
+    const startEditing = (rowIdx: number, cellIdx: number, draft?: string) => {
       const entry = cellElements[rowIdx]?.[cellIdx]
       if (!entry) return
       const { td, cell, align } = entry
       if (td.classList.contains('wx-table-editing')) return
+      if (cell.hasComment) {
+        // Show the source instead, where the comment can be seen and kept
+        view.dispatch({ selection: { anchor: cell.from }, scrollIntoView: true })
+        view.focus()
+        return
+      }
 
       td.classList.add('wx-table-editing')
       const input = document.createElement('input')
       input.type = 'text'
       input.className = 'wx-table-input'
       input.style.textAlign = align
-      input.value = cell.raw
       input.setAttribute('aria-label', `Table row ${rowIdx + 1}, column ${cellIdx + 1}`)
 
-      let finished = false
-      const restore = () => {
-        td.classList.remove('wx-table-editing')
-        td.innerHTML = renderCellHtml(cell.raw, this.macros)
-      }
+      const editing = openCellInput({
+        view,
+        input,
+        cell,
+        draft,
+        restore: () => {
+          td.classList.remove('wx-table-editing')
+          td.innerHTML = renderCellHtml(cell.raw, this.macros)
+        },
+      })
 
       const commit = (nextTarget?: { rowIdx: number; cellIdx: number }) => {
-        if (finished) return
-        finished = true
-        const nextVal = input.value.trim()
-        const changed = nextVal !== cell.raw
-
-        if (changed) {
-          if (nextTarget) {
-            pendingCellFocus = { nodeFrom: this.nodeFrom, ...nextTarget }
-          }
-          // Replace ONLY this cell's [from, to] span without moving CM6 selection into the table
-          view.dispatch({
-            changes: { from: cell.from, to: cell.to, insert: nextVal },
-          })
-          return
-        }
-
-        restore()
-        if (nextTarget) {
-          startEditing(nextTarget.rowIdx, nextTarget.cellIdx)
-        }
+        // Saving redraws the table, which then opens the next cell itself
+        if (nextTarget) pendingCellFocus = { nodeFrom: this.nodeFrom, ...nextTarget }
+        if (editing.commit()) return
+        pendingCellFocus = null
+        if (nextTarget) startEditing(nextTarget.rowIdx, nextTarget.cellIdx)
       }
 
       input.addEventListener('keydown', (event) => {
         event.stopPropagation()
         if (event.key === 'Escape') {
           event.preventDefault()
-          finished = true
-          restore()
+          editing.cancel()
           return
         }
         if (event.key === 'Tab') {
@@ -450,14 +458,10 @@ export class TableWidget extends WidgetType {
         }
       })
 
-      input.addEventListener('blur', () => commit())
-      // Prevent CM6 from stealing mousedown inside the active input
-      input.addEventListener('mousedown', (event) => event.stopPropagation())
-
       td.textContent = ''
       td.appendChild(input)
       input.focus()
-      input.select()
+      if (draft === undefined) input.select()
     }
 
     parsed.rows.forEach((row, rowIdx) => {
@@ -475,13 +479,16 @@ export class TableWidget extends WidgetType {
         const align = cell.align ?? parsed.alignments[colIdx] ?? 'left'
         td.style.textAlign = align
         td.innerHTML = renderCellHtml(cell.raw, this.macros)
-        td.title = 'Click to edit cell (Tab for next cell, Esc to cancel)'
+        td.title = cell.hasComment
+          ? 'This cell has a LaTeX comment: click to edit its source'
+          : 'Click to edit cell (Tab for next cell, Esc to cancel)'
         td.addEventListener('mousedown', (event) => {
           if (td.classList.contains('wx-table-editing')) return
           event.preventDefault()
           event.stopPropagation()
           startEditing(rowIdx, cellIdx)
         })
+        registerCell(td, cell.from, (draft) => startEditing(rowIdx, cellIdx, draft))
         tr.appendChild(td)
         rowEntries.push({ td, cell, align })
         colIdx += cell.colSpan

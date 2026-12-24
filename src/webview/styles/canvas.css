@@ -1099,3 +1099,23 @@ body[data-font='monospace'] {
   background: color-mix(in srgb, var(--wx-author, var(--wx-accent)) 22%, transparent);
   border-radius: 2px;
 }
+/* Short message at the bottom of the editor */
+#wx-notice {
+  position: fixed;
+  bottom: 40px;
+  left: 50%;
+  z-index: 100;
+  max-width: min(90vw, 520px);
+  padding: 8px 14px;
+  border: 1px solid var(--vscode-editorWidget-border, rgba(127, 127, 127, 0.35));
+  border-radius: 6px;
+  background: var(--vscode-editorWidget-background);
+  color: var(--vscode-editorWidget-foreground, var(--vscode-editor-foreground));
+  font: 13px/1.4 var(--vscode-font-family, sans-serif);
+  transform: translateX(-50%);
+  visibility: hidden;
+}
+
+#wx-notice.visible {
+  visibility: visible;
+}

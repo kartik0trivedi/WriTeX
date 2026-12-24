@@ -17,8 +17,9 @@ import type {
   LiveSessionState,
   WebviewToHostMessage,
 } from '../shared/messages'
+import { HostFileMerge, SyncHost } from '../shared/editSync'
 import { parseChangesAuthors } from '../shared/review'
-import { denormalizeLineEndings, normalizeToLf } from '../shared/textDiff'
+import { denormalizeLineEndings, lfOffsetToHostOffset, normalizeToLf } from '../shared/textDiff'
 import { extractTypstLabels } from '../shared/typstIndex'
 import { buildEditorWebviewHtml, gitUserEmail, readWritexSettings, reviewAuthor } from './baseTextProvider'
 import { LiveSessionClient } from './liveSessionClient'
@@ -38,16 +39,17 @@ export class LiveSessionManager implements vscode.Disposable {
   private hostFolderName: string | null = null
   private hostPanel: vscode.WebviewPanel | null = null
   private hostDocListener: vscode.Disposable | null = null
-  private applyingRemoteToHost = false
-  private readonly hostWriteTimers = new Map<string, ReturnType<typeof setTimeout>>()
-  private readonly hostPendingTexts = new Map<string, string>()
+  private readonly hostWriteTimers = new Map<
+    string,
+    { run: () => void; timer: ReturnType<typeof setTimeout> }
+  >()
+  private readonly hostMerges = new Map<string, HostFileMerge>()
   private hostLanMode = false
 
   private guestClient: LiveSessionClient | null = null
   private guestPanel: vscode.WebviewPanel | null = null
-  private guestDocText = ''
+  private guestSync = new SyncHost(0, '')
   private guestActiveFile = ''
-  private guestVersion = 1
 
   private readonly panelsByUri = new Map<string, { panel: vscode.WebviewPanel; document: vscode.TextDocument }>()
 
@@ -115,8 +117,7 @@ export class LiveSessionManager implements vscode.Disposable {
       const info = this.guestClient.getAdmittedInfo()
       if (!info || !info.files.includes(relPath)) return
       this.guestActiveFile = relPath
-      this.guestDocText = this.guestClient.getFileText(relPath)
-      this.guestVersion += 1
+      this.resetGuestSync(this.guestClient.getFileText(relPath))
       this.guestPanel.title = `WriTeX Live: ${relPath}`
       this.guestPanelBridge?.updateGuestPanelFile(this.guestPanel, relPath)
       const settings = readWritexSettings()
@@ -130,8 +131,8 @@ export class LiveSessionManager implements vscode.Disposable {
       }
       void this.guestPanel.webview.postMessage({
         type: 'init',
-        text: this.guestDocText,
-        version: this.guestVersion,
+        text: this.guestSync.text,
+        epoch: this.guestSync.epoch,
         settings,
       } satisfies HostToWebviewMessage)
       if (info.styleRules) {
@@ -154,6 +155,10 @@ export class LiveSessionManager implements vscode.Disposable {
         } satisfies HostToWebviewMessage)
       }
     }
+  }
+
+  private resetGuestSync(text: string): void {
+    this.guestSync = new SyncHost(this.guestSync.epoch + 1, text)
   }
 
   private relPathForHostUri(uri: vscode.Uri): string | null {
@@ -611,11 +616,25 @@ export class LiveSessionManager implements vscode.Disposable {
     this.hostPanel = panel
 
     this.hostDocListener = vscode.workspace.onDidChangeTextDocument((event) => {
-      if (this.applyingRemoteToHost) return
       if (event.contentChanges.length === 0) return
       const rel = this.relPathForHostUri(event.document.uri)
-      if (rel === null) return
-      this.hostServer?.applyHostFileText(rel, normalizeToLf(event.document.getText()))
+      if (rel === null || !this.hostServer) return
+      let merge = this.hostMerges.get(rel)
+      if (!merge) {
+        merge = new HostFileMerge(this.hostServer.getFileText(rel))
+        this.hostMerges.set(rel, merge)
+      }
+      const shared = merge.documentChanged(
+        normalizeToLf(event.document.getText()),
+        event.document.eol === vscode.EndOfLine.LF
+          ? event.contentChanges.map((c) => ({
+              from: c.rangeOffset,
+              to: c.rangeOffset + c.rangeLength,
+              insert: c.text,
+            }))
+          : undefined
+      )
+      if (shared !== null) this.hostServer.applyHostFileText(rel, shared)
     })
 
     const joinCode = this.currentJoinCode()
@@ -628,82 +647,81 @@ export class LiveSessionManager implements vscode.Disposable {
     )
   }
 
+  /** Queues a guest's edit for the host's copy of the file. */
   private scheduleHostDocWrite(relPath: string, entryDocument: vscode.TextDocument, newText: string): void {
-    this.hostPendingTexts.set(relPath, newText)
+    const targetUri =
+      this.hostFolderDir && relPath !== this.hostServer?.entryFile
+        ? vscode.Uri.file(path.join(this.hostFolderDir, relPath))
+        : entryDocument.uri
+    const openDoc = this.findOpenDocument(targetUri)
+    if (openDoc) {
+      const documentText = normalizeToLf(openDoc.getText())
+      let merge = this.hostMerges.get(relPath)
+      if (!merge || (!merge.busy && merge.base !== documentText)) {
+        merge = new HostFileMerge(documentText)
+        this.hostMerges.set(relPath, merge)
+      }
+      merge.guestEdited(newText)
+    } else {
+      this.hostMerges.delete(relPath)
+    }
+    this.queueHostWrite(relPath, targetUri)
+  }
+
+  private findOpenDocument(uri: vscode.Uri): vscode.TextDocument | undefined {
+    return vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString())
+  }
+
+  private queueHostWrite(relPath: string, targetUri: vscode.Uri, attempt = 0): void {
     if (this.hostWriteTimers.has(relPath)) return
-    const timer = setTimeout(() => {
+    const run = () => {
       this.hostWriteTimers.delete(relPath)
-      const textToWrite = this.hostPendingTexts.get(relPath)
-      this.hostPendingTexts.delete(relPath)
-      if (textToWrite === undefined) return
+      void this.writeGuestEdits(relPath, targetUri, attempt)
+    }
+    this.hostWriteTimers.set(relPath, { run, timer: setTimeout(run, 60) })
+  }
 
-      const targetUri =
-        this.hostFolderDir && relPath !== this.hostServer?.entryFile
-          ? vscode.Uri.file(path.join(this.hostFolderDir, relPath))
-          : entryDocument.uri
+  private async writeGuestEdits(relPath: string, targetUri: vscode.Uri, attempt: number): Promise<void> {
+    const server = this.hostServer
+    if (!server) return
+    const openDoc = this.findOpenDocument(targetUri)
+    if (!openDoc) {
+      // Not open in VS Code: write directly to disk inside the shared folder
+      this.hostMerges.delete(relPath)
+      if (this.hostFolderDir) await fs.writeFile(targetUri.fsPath, server.getFileText(relPath), 'utf8')
+      return
+    }
 
-      const openDoc = vscode.workspace.textDocuments.find(
-        (d) => d.uri.toString() === targetUri.toString()
-      )
-      if (!openDoc) {
-        // File isn't currently open in VS Code — write directly to disk inside the shared folder
-        if (this.hostFolderDir) {
-          void fs.writeFile(targetUri.fsPath, textToWrite, 'utf8')
-        }
-        return
-      }
+    let merge = this.hostMerges.get(relPath)
+    if (!merge) {
+      // Opened since the guest's edit arrived
+      merge = new HostFileMerge(normalizeToLf(openDoc.getText()))
+      merge.guestEdited(server.getFileText(relPath))
+      this.hostMerges.set(relPath, merge)
+    }
+    if (merge.busy || !merge.hasPending) return
 
-      const currentLf = normalizeToLf(openDoc.getText())
-      if (currentLf === textToWrite) return
-
-      // Minimal prefix/suffix diff so Host edits don't reset cursors or flicker
-      let prefix = 0
-      const minLen = Math.min(currentLf.length, textToWrite.length)
-      while (prefix < minLen && currentLf.charCodeAt(prefix) === textToWrite.charCodeAt(prefix)) {
-        prefix++
-      }
-      let oldEnd = currentLf.length
-      let newEnd = textToWrite.length
-      while (
-        oldEnd > prefix &&
-        newEnd > prefix &&
-        currentLf.charCodeAt(oldEnd - 1) === textToWrite.charCodeAt(newEnd - 1)
-      ) {
-        oldEnd--
-        newEnd--
-      }
-
-      const eol = openDoc.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n'
-      const rawDoc = openDoc.getText()
-      const toHostPos = (lfOff: number) => {
-        if (eol === '\n') return lfOff
-        let rawIdx = 0
-        let lfIdx = 0
-        while (lfIdx < lfOff && rawIdx < rawDoc.length) {
-          if (rawDoc[rawIdx] === '\r' && rawDoc[rawIdx + 1] === '\n') rawIdx += 2
-          else rawIdx += 1
-          lfIdx += 1
-        }
-        return rawIdx
-      }
+    const rawText = openDoc.getText()
+    const eol = openDoc.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n'
+    const edit = new vscode.WorkspaceEdit()
+    for (const change of merge.beginWrite()) {
       const range = new vscode.Range(
-        openDoc.positionAt(toHostPos(prefix)),
-        openDoc.positionAt(toHostPos(oldEnd))
+        openDoc.positionAt(lfOffsetToHostOffset(rawText, change.from)),
+        openDoc.positionAt(lfOffsetToHostOffset(rawText, change.to))
       )
-      const edit = new vscode.WorkspaceEdit()
-      edit.replace(openDoc.uri, range, denormalizeLineEndings(textToWrite.slice(prefix, newEnd), eol))
-
-      this.applyingRemoteToHost = true
-      void vscode.workspace.applyEdit(edit).then(
-        () => {
-          this.applyingRemoteToHost = false
-        },
-        () => {
-          this.applyingRemoteToHost = false
-        }
-      )
-    }, 60)
-    this.hostWriteTimers.set(relPath, timer)
+      edit.replace(openDoc.uri, range, denormalizeLineEndings(change.insert, eol))
+    }
+    let applied = false
+    try {
+      applied = await vscode.workspace.applyEdit(edit)
+    } catch (err) {
+      console.error('[WriTeX Live] Failed to write guest edit:', err)
+    }
+    merge.endWrite(applied)
+    // Refused because the host was typing at that moment, or more arrived meanwhile
+    if (this.hostServer === server && merge.hasPending && attempt < 20) {
+      this.queueHostWrite(relPath, targetUri, applied ? 0 : attempt + 1)
+    }
   }
 
   private async pushHostState(): Promise<void> {
@@ -749,12 +767,9 @@ export class LiveSessionManager implements vscode.Disposable {
       onRemoteDocChange: (text, filePath) => {
         const active = this.guestActiveFile || client.getAdmittedInfo()?.entryFile || ''
         if (filePath && filePath !== active) return
-        this.guestDocText = text
-        this.guestVersion += 1
         void this.guestPanel?.webview.postMessage({
           type: 'externalUpdate',
-          text,
-          version: this.guestVersion,
+          ...this.guestSync.external(text),
         } satisfies HostToWebviewMessage)
       },
       onAwareness: (cursor) => {
@@ -814,8 +829,7 @@ export class LiveSessionManager implements vscode.Disposable {
 
       this.guestClient = client
       this.guestActiveFile = admitted.entryFile
-      this.guestDocText = admitted.initialText
-      this.guestVersion = 1
+      this.resetGuestSync(admitted.initialText)
       this.onStateChanged?.(this.buildGuestState(admitted, admitted.peers))
 
       const panel = vscode.window.createWebviewPanel(
@@ -844,10 +858,11 @@ export class LiveSessionManager implements vscode.Disposable {
             imageUpload: false,
             buildPdf: false,
           }
+          this.resetGuestSync(this.guestSync.text)
           void panel.webview.postMessage({
             type: 'init',
-            text: this.guestDocText,
-            version: this.guestVersion,
+            text: this.guestSync.text,
+            epoch: this.guestSync.epoch,
             settings,
           } satisfies HostToWebviewMessage)
           if (admitted.styleRules) {
@@ -900,15 +915,24 @@ export class LiveSessionManager implements vscode.Disposable {
         }
 
         if (msg.type === 'edit') {
-          let next = this.guestDocText
-          // Apply changes in reverse offset order
-          const sorted = [...msg.changes].sort((a, b) => b.from - a.from)
-          for (const ch of sorted) {
-            next = next.slice(0, ch.from) + ch.insert + next.slice(ch.to)
+          if (msg.epoch !== this.guestSync.epoch) return
+          const prepared = this.guestSync.prepare(msg)
+          if (!prepared) {
+            this.resetGuestSync(this.guestSync.text)
+            void panel.webview.postMessage({
+              type: 'syncReset',
+              epoch: this.guestSync.epoch,
+              text: this.guestSync.text,
+            } satisfies HostToWebviewMessage)
+            return
           }
-          this.guestDocText = next
-          this.guestVersion = msg.version
-          this.guestClient?.applyLocalText(next, this.guestActiveFile)
+          this.guestSync.commit(prepared)
+          void panel.webview.postMessage({
+            type: 'editAck',
+            epoch: this.guestSync.epoch,
+            ack: prepared.seq,
+          } satisfies HostToWebviewMessage)
+          this.guestClient?.applyLocalText(prepared.text, this.guestActiveFile)
           return
         }
 
@@ -992,6 +1016,12 @@ export class LiveSessionManager implements vscode.Disposable {
   }
 
   private cleanupHostRefs(): void {
+    // Save guests' last edits before the session goes away
+    for (const { run, timer } of [...this.hostWriteTimers.values()]) {
+      clearTimeout(timer)
+      run()
+    }
+    this.hostWriteTimers.clear()
     this.hostTunnel?.stop()
     this.hostTunnel = null
     this.hostServer = null
@@ -1000,11 +1030,7 @@ export class LiveSessionManager implements vscode.Disposable {
     this.hostFolderName = null
     this.hostDocListener?.dispose()
     this.hostDocListener = null
-    for (const timer of this.hostWriteTimers.values()) {
-      clearTimeout(timer)
-    }
-    this.hostWriteTimers.clear()
-    this.hostPendingTexts.clear()
+    this.hostMerges.clear()
   }
 
   dispose(): void {

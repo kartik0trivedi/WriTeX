@@ -22,7 +22,7 @@ interface Token {
 
 function tokenize(text: string): Token[] {
   const tokens: Token[] = []
-  const re = /[^\s]+|\n|[ \t]+/g
+  const re = /[^\s]+|\n|[^\S\n]+/g
   let m: RegExpExecArray | null
   while ((m = re.exec(text)) !== null) {
     tokens.push({ text: m[0], from: m.index, to: m.index + m[0].length })

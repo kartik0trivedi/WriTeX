@@ -9,7 +9,6 @@ import type {
   EditorSettings,
   FontFamilySetting,
   HostToWebviewMessage,
-  TextChange,
   WebviewToHostMessage,
 } from '../shared/messages'
 import {
@@ -19,6 +18,7 @@ import {
 } from '../shared/textDiff'
 import { initialsOf } from '../shared/review'
 import { getStoredSelection, setStoredSelection } from './editorToggle'
+import { DocumentSync } from './documentSync'
 import { registerPdfSyncPanel } from './pdfSync'
 
 const gitAuthorCache = new Map<string, string>()
@@ -160,49 +160,28 @@ export abstract class BaseTextEditorProvider implements vscode.CustomTextEditorP
 
     const post = (msg: HostToWebviewMessage) => panel.webview.postMessage(msg)
 
-    let editQueue = Promise.resolve()
-    let applyingFromWebview = false
-    let latestVersion = 0
-
-    const sendInit = () => {
-      const text = normalizeToLf(document.getText())
-      const selection = getStoredSelection(document.uri)
-      return post({
-        type: 'init',
-        text,
-        version: latestVersion,
-        settings: this.readSettings(document.uri),
-        selection,
-      })
-    }
-
-    const applyWebviewChanges = async (version: number, changes: TextChange[]) => {
-      latestVersion = Math.max(latestVersion, version)
-      if (changes.length === 0) return
-
-      const hostText = document.getText()
-      const eol: '\r\n' | '\n' = document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n'
-      const edit = new vscode.WorkspaceEdit()
-
-      // Apply in descending offset order so earlier offsets remain valid
-      const sorted = [...changes].sort((a, b) => b.from - a.from)
-      for (const change of sorted) {
-        const startOffset = lfOffsetToHostOffset(hostText, change.from)
-        const endOffset = lfOffsetToHostOffset(hostText, change.to)
-        const range = new vscode.Range(
-          document.positionAt(startOffset),
-          document.positionAt(endOffset)
+    const sync = new DocumentSync({
+      getText: () => normalizeToLf(document.getText()),
+      apply: async (changes) => {
+        const hostText = document.getText()
+        const eol = document.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n'
+        const edit = new vscode.WorkspaceEdit()
+        for (const change of changes) {
+          const range = new vscode.Range(
+            document.positionAt(lfOffsetToHostOffset(hostText, change.from)),
+            document.positionAt(lfOffsetToHostOffset(hostText, change.to))
+          )
+          edit.replace(document.uri, range, denormalizeLineEndings(change.insert, eol))
+        }
+        return vscode.workspace.applyEdit(edit)
+      },
+      post: (message) => void post(message),
+      onRefused: () => {
+        void vscode.window.showWarningMessage(
+          `WriTeX: ${path.basename(document.uri.fsPath)} could not be changed, so your last edit was undone. Is the file read-only?`
         )
-        edit.replace(document.uri, range, denormalizeLineEndings(change.insert, eol))
-      }
-
-      applyingFromWebview = true
-      try {
-        await vscode.workspace.applyEdit(edit)
-      } finally {
-        applyingFromWebview = false
-      }
-    }
+      },
+    })
 
     const messageDisposable = panel.webview.onDidReceiveMessage((raw: unknown) => {
       const message = raw as WebviewToHostMessage
@@ -210,14 +189,18 @@ export abstract class BaseTextEditorProvider implements vscode.CustomTextEditorP
 
       switch (message.type) {
         case 'ready':
-          void sendInit()
+          sync.start((text, epoch) => {
+            void post({
+              type: 'init',
+              text,
+              epoch,
+              settings: this.readSettings(document.uri),
+              selection: getStoredSelection(document.uri),
+            })
+          })
           break
         case 'edit':
-          editQueue = editQueue
-            .then(() => applyWebviewChanges(message.version, message.changes))
-            .catch((err) => {
-              console.error('[WriTeX] Failed to apply edit:', err)
-            })
+          sync.editorChanged(message)
           break
         case 'selection':
           setStoredSelection(document.uri, { anchor: message.anchor, head: message.head })
@@ -254,14 +237,16 @@ export abstract class BaseTextEditorProvider implements vscode.CustomTextEditorP
     const docChangeDisposable = vscode.workspace.onDidChangeTextDocument((event) => {
       if (event.document.uri.toString() !== document.uri.toString()) return
       if (event.contentChanges.length === 0) return
-      if (applyingFromWebview) return
-
-      latestVersion += 1
-      void post({
-        type: 'externalUpdate',
-        text: normalizeToLf(event.document.getText()),
-        version: latestVersion,
-      })
+      // Offsets match the editor's only when the document uses LF line endings
+      sync.documentChanged(
+        event.document.eol === vscode.EndOfLine.LF
+          ? event.contentChanges.map((c) => ({
+              from: c.rangeOffset,
+              to: c.rangeOffset + c.rangeLength,
+              insert: c.text,
+            }))
+          : undefined
+      )
     })
 
     const configDisposable = vscode.workspace.onDidChangeConfiguration((event) => {

@@ -3,15 +3,14 @@
  *   typing      → #add(author: "ID")[…]
  *   deleting    → #del(author: "ID")[…]
  *   overwriting → #replace(author: "ID")[old][new]
- * Edits inside your own #add[…] are made directly. Edits that cannot be wrapped safely
- * (paragraph breaks, unbalanced brackets, math, code, or #set/#import lines) are made directly.
+ * Edits inside your own #add[…] and in math, code or #set/#import lines are made directly.
+ * Edits across paragraphs are tracked in pieces; see `latex/suggestCore.ts`.
  */
 import { syntaxTree } from '@codemirror/language'
-import { EditorState, type Extension, type Transaction, type TransactionSpec } from '@codemirror/state'
-import type { ReviewMark } from '../../shared/review'
+import type { EditorState, Extension, Transaction } from '@codemirror/state'
 import { typstSharedDialect } from '../../shared/typstDialect'
 import { scanTypstReviewMarks } from '../../shared/typstReview'
-import { getSuggestState, suggestField } from '../latex/suggestMode'
+import { type SuggestDialect, type SuggestPiece, rewriteSuggestion, suggestExtension } from '../latex/suggestCore'
 
 const NON_PROSE_NODES = new Set([
   'Equation',
@@ -39,129 +38,41 @@ export function isTypstProsePosition(state: EditorState, pos: number): boolean {
   return true
 }
 
-const inBody = (mark: ReviewMark, from: number, to: number) =>
-  from > mark.body.from && to < mark.body.to
+/** Half a formula, or a `//` comment that would swallow the closing bracket, cannot be marked up. */
+function canTrack(text: string): boolean {
+  if (!typstSharedDialect.isWrappable(text)) return false
+  if (/(?:^|[^:])\/\/|\/\*|\*\//.test(text)) return false
+  const dollars = text.replace(/\\./g, '').match(/\$/g)
+  return (dollars?.length ?? 0) % 2 === 0
+}
 
-export function rewriteTypstForSuggest(
-  state: EditorState,
-  tr: Transaction
-): TransactionSpec | null {
-  const { on, author } = getSuggestState(state)
-  if (!on || !tr.docChanged) return null
-  if (!tr.isUserEvent('input') && !tr.isUserEvent('delete')) return null
-  if (tr.isUserEvent('input.writex') || tr.isUserEvent('input.type.compose')) return null
+function splitParagraphs(text: string): SuggestPiece[] {
+  return text
+    .split(/(\n[ \t]*\n\s*)/)
+    .map((piece, i) => ({ text: piece, structure: i % 2 === 1 }))
+    .filter((piece) => piece.text !== '')
+}
 
-  const changes: Array<{ fromA: number; toA: number; text: string }> = []
-  tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
-    changes.push({ fromA, toA, text: inserted.toString() })
-  })
-  if (changes.length !== 1) return null
-  const { fromA, toA, text } = changes[0]
+const by = (author: string) => (author ? `(by: "${author}")` : '')
 
-  const doc = state.doc.toString()
-  const marks = scanTypstReviewMarks(doc)
-  const opt = author ? `(by: "${author}")` : ''
+const typstSuggestDialect: SuggestDialect = {
+  scanMarks: scanTypstReviewMarks,
+  isProse: isTypstProsePosition,
+  canTrack,
+  split: splitParagraphs,
+  addedOpen: (author) => `#add${by(author)}[`,
+  deletedOpen: (author) => `#del${by(author)}[`,
+  close: ']',
+  replaced: (author, newText, oldText) => {
+    const start = `#replace${by(author)}[${oldText}][${newText}`
+    return { text: `${start}]`, cursor: start.length }
+  },
+}
 
-  // Inside one of my own additions: edit directly
-  const ownAdded = marks.find(
-    (m) => m.kind === 'added' && m.author === author && inBody(m, fromA, toA)
-  )
-  if (ownAdded) return null
-
-  // Inside any other review mark: leave it alone (or move cursor if deleting inside #del)
-  if (marks.some((m) => fromA > m.from && toA < m.to)) {
-    const del = marks.find((m) => m.kind === 'deleted' && inBody(m, fromA, toA))
-    if (del && text === '') {
-      const backward = tr.isUserEvent('delete.backward')
-      return { selection: { anchor: backward ? fromA : toA }, scrollIntoView: true }
-    }
-    return null
-  }
-
-  const oldText = doc.slice(fromA, toA)
-
-  if (!isTypstProsePosition(state, fromA) || !isTypstProsePosition(state, toA)) return null
-
-  // Pure insertion
-  if (fromA === toA) {
-    const before = marks.find(
-      (m) => m.kind === 'added' && m.author === author && m.to === fromA
-    )
-    if (before) {
-      const at = before.body.to - 1
-      return {
-        changes: { from: at, insert: text },
-        selection: { anchor: at + text.length },
-        scrollIntoView: true,
-        userEvent: 'input.writex.suggest',
-      }
-    }
-    if (!typstSharedDialect.isWrappable(text)) return null
-    const prefix = `#add${opt}[`
-    return {
-      changes: { from: fromA, insert: `${prefix}${text}]` },
-      selection: { anchor: fromA + prefix.length + text.length },
-      scrollIntoView: true,
-      userEvent: 'input.writex.suggest',
-    }
-  }
-
-  if (!typstSharedDialect.isWrappable(oldText)) return null
-
-  // Deletion
-  if (text === '') {
-    const backward = tr.isUserEvent('delete.backward')
-    const delPrefix = `#del${opt}[`
-    // Grow my deletion starting right after this range (repeated Backspace)
-    const after = marks.find(
-      (m) => m.kind === 'deleted' && m.author === author && m.from === toA
-    )
-    if (after && backward) {
-      return {
-        changes: { from: fromA, to: after.body.from + 1, insert: `${delPrefix}${oldText}` },
-        selection: { anchor: fromA },
-        scrollIntoView: true,
-        userEvent: 'input.writex.suggest',
-      }
-    }
-    // Grow my deletion ending right before this range (repeated Delete)
-    const before = marks.find(
-      (m) => m.kind === 'deleted' && m.author === author && m.to === fromA
-    )
-    if (before && !backward) {
-      return {
-        changes: { from: before.body.to - 1, to: toA, insert: `${oldText}]` },
-        selection: { anchor: toA },
-        scrollIntoView: true,
-        userEvent: 'input.writex.suggest',
-      }
-    }
-    const wrapped = `${delPrefix}${oldText}]`
-    return {
-      changes: { from: fromA, to: toA, insert: wrapped },
-      selection: { anchor: backward ? fromA : fromA + wrapped.length },
-      scrollIntoView: true,
-      userEvent: 'input.writex.suggest',
-    }
-  }
-
-  // Replacement (typing over selection)
-  if (!typstSharedDialect.isWrappable(text)) return null
-  const prefix = `#replace${opt}[${oldText}][`
-  return {
-    changes: { from: fromA, to: toA, insert: `${prefix}${text}]` },
-    selection: { anchor: fromA + prefix.length + text.length },
-    scrollIntoView: true,
-    userEvent: 'input.writex.suggest',
-  }
+export function rewriteTypstForSuggest(state: EditorState, tr: Transaction) {
+  return rewriteSuggestion(typstSuggestDialect, state, tr)
 }
 
 export function typstSuggestMode(): Extension {
-  return [
-    suggestField,
-    EditorState.transactionFilter.of((tr) => {
-      const spec = rewriteTypstForSuggest(tr.startState, tr)
-      return spec ?? tr
-    }),
-  ]
+  return suggestExtension(typstSuggestDialect)
 }

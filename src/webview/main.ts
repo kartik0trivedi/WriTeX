@@ -1,16 +1,16 @@
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands'
 import { searchKeymap } from '@codemirror/search'
-import { Compartment, EditorState } from '@codemirror/state'
+import { type ChangeSet, Compartment, EditorState } from '@codemirror/state'
 import { EditorView, keymap, lineNumbers } from '@codemirror/view'
 import type {
   EditorSettings,
   HostToWebviewMessage,
-  TextChange,
   WebviewToHostMessage,
 } from '../shared/messages'
 import { setWorkspaceCompletions } from './latex/autocomplete'
 import { getWebviewDialect } from './dialect/registry'
 import type { WebviewDialectAdapter } from './dialect/types'
+import { SyncClient, changesToList, diffChange } from '../shared/editSync'
 import { scanLayout } from '../shared/layout'
 import { getReviewView, setMarkupViewEffect, type MarkupView } from './latex/reviewState'
 import { setIncludeOpener } from './latex/reviewWidgets'
@@ -26,7 +26,7 @@ import {
   removeRemoteCursorEffect,
   setRemoteCursorEffect,
 } from './latex/remoteCursors'
-import { getSuggestState, setSuggestEffect } from './latex/suggestMode'
+import { getSuggestState, setSuggestEffect, untrackedEdit } from './latex/suggestMode'
 import { getMarkerState, setMarkerStateEffect } from './latex/layoutMarkers'
 import {
   setCompletionsVersionEffect,
@@ -73,7 +73,7 @@ let outlineController: OutlineController | null = null
 let starterStrip: StarterStripController | null = null
 let statusFooter: StatusFooterController | null = null
 let topToolbarHandle: import('./ui/topToolbar').TopToolbarHandle | null = null
-let localVersion = 0
+let sync = new SyncClient(0)
 let applyingExternal = false
 let requestSeq = 0
 let completionRefreshTimer: number | undefined
@@ -154,6 +154,23 @@ function insertComment(view: EditorView): void {
   })
   if (!willUseRail) view.focus()
   vscode.postMessage({ type: 'ensureReviewSetup' })
+}
+
+let noticeTimer: number | undefined
+
+/** Shows a short message at the bottom of the editor. */
+function showNotice(text: string): void {
+  let notice = document.getElementById('wx-notice')
+  if (!notice) {
+    notice = document.createElement('div')
+    notice.id = 'wx-notice'
+    notice.setAttribute('role', 'status')
+    document.body.appendChild(notice)
+  }
+  notice.textContent = text
+  notice.classList.add('visible')
+  if (noticeTimer !== undefined) window.clearTimeout(noticeTimer)
+  noticeTimer = window.setTimeout(() => notice.classList.remove('visible'), 5000)
 }
 
 function scheduleLayoutReport(delay = 250): void {
@@ -285,25 +302,20 @@ function mountEditor(
           scheduleLayoutReport()
         }
         if (update.docChanged && !applyingExternal) {
-          const changes: TextChange[] = []
-          let touchedLabel = false
-          update.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
-            const ins = inserted.toString()
-            if (ins.includes('label') || ins.includes('}')) {
-              touchedLabel = true
-            }
-            changes.push({ from: fromA, to: toA, insert: ins })
-          })
-          if (changes.length > 0) {
-            localVersion += 1
-            vscode.postMessage({ type: 'edit', version: localVersion, changes })
-            if (touchedLabel) scheduleCompletionRefresh()
-          }
+          vscode.postMessage({ type: 'edit', ...sync.local(update.changes) })
+          const touchedLabel = changesToList(update.changes).some(
+            (c) => c.insert.includes('label') || c.insert.includes('}')
+          )
+          if (touchedLabel) scheduleCompletionRefresh()
           if (outlineController?.isOpen()) {
             outlineController.refresh()
           }
           starterStrip?.update()
           statusFooter?.scheduleUpdate()
+        }
+
+        if (update.transactions.some((tr) => tr.effects.some((e) => e.is(untrackedEdit)))) {
+          showNotice('That edit was made without tracking. Undo it if you want to suggest it another way.')
         }
 
         if (update.selectionSet && !applyingExternal) {
@@ -445,13 +457,24 @@ function mountEditor(
     : null
 }
 
+/** Shows a change that is already in the document, without sending it back. */
+function applyExternalChange(view: EditorView, changes: ChangeSet): void {
+  if (changes.empty) return
+  applyingExternal = true
+  try {
+    dispatchWithScrollAnchor(view, changes)
+  } finally {
+    applyingExternal = false
+  }
+}
+
 window.addEventListener('message', (event: MessageEvent<HostToWebviewMessage>) => {
   const message = event.data
   if (!message || typeof message.type !== 'string') return
 
   switch (message.type) {
     case 'init':
-      localVersion = message.version
+      sync = new SyncClient(message.epoch)
       if (editorView) {
         editorView.destroy()
         editorView = null
@@ -463,38 +486,18 @@ window.addEventListener('message', (event: MessageEvent<HostToWebviewMessage>) =
 
     case 'externalUpdate':
       if (!editorView) return
-      if (message.version < localVersion) return
-      localVersion = message.version
-      const currentText = editorView.state.doc.toString()
-      if (currentText === message.text) return
+      if (message.epoch !== sync.epoch) return
+      applyExternalChange(editorView, sync.remote(message))
+      break
 
-      // Minimal prefix/suffix diff so local selection and remote cursors stay steady (no flicker)
-      let prefix = 0
-      const minLen = Math.min(currentText.length, message.text.length)
-      while (prefix < minLen && currentText.charCodeAt(prefix) === message.text.charCodeAt(prefix)) {
-        prefix++
-      }
-      let oldEnd = currentText.length
-      let newEnd = message.text.length
-      while (
-        oldEnd > prefix &&
-        newEnd > prefix &&
-        currentText.charCodeAt(oldEnd - 1) === message.text.charCodeAt(newEnd - 1)
-      ) {
-        oldEnd--
-        newEnd--
-      }
+    case 'editAck':
+      if (message.epoch === sync.epoch) sync.ack(message.ack)
+      break
 
-      applyingExternal = true
-      try {
-        dispatchWithScrollAnchor(editorView, {
-          from: prefix,
-          to: oldEnd,
-          insert: message.text.slice(prefix, newEnd),
-        })
-      } finally {
-        applyingExternal = false
-      }
+    case 'syncReset':
+      if (!editorView) return
+      sync = new SyncClient(message.epoch)
+      applyExternalChange(editorView, diffChange(editorView.state.doc.toString(), message.text))
       break
 
     case 'settings':

@@ -8,7 +8,7 @@
  *   the viewport height while typing or navigating with the keyboard, yielding immediately
  *   to manual wheel/trackpad scrolling.
  */
-import { type EditorState, type Extension, StateEffect, StateField } from '@codemirror/state'
+import { type ChangeSet, type EditorState, type Extension, StateEffect, StateField } from '@codemirror/state'
 import { type EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view'
 
 export const setTypewriterEffect = StateEffect.define<boolean>()
@@ -25,18 +25,6 @@ export const typewriterField = StateField.define<boolean>({
 
 export function isTypewriterOn(state: EditorState): boolean {
   return state.field(typewriterField, false) ?? false
-}
-
-/** Maps a document offset across a single `{ from, to, insert }` replacement. */
-export function mapAnchorOffset(
-  anchorPos: number,
-  changeFrom: number,
-  changeTo: number,
-  insertLen: number
-): number {
-  if (anchorPos <= changeFrom) return anchorPos
-  if (anchorPos >= changeTo) return anchorPos + (insertLen - (changeTo - changeFrom))
-  return changeFrom + insertLen
 }
 
 /**
@@ -74,25 +62,23 @@ export function computeTypewriterScrollTop(
  */
 export function dispatchWithScrollAnchor(
   view: EditorView,
-  change: { from: number; to: number; insert: string }
+  changes: ChangeSet
 ): void {
   const shell = document.getElementById('writex-shell')
   const anchorPos = view.state.selection.main.head
-  const editAboveCursor = change.from <= anchorPos
+  let firstChange = Infinity
+  changes.iterChangedRanges((from) => {
+    firstChange = Math.min(firstChange, from)
+  })
+  const editAboveCursor = firstChange <= anchorPos
   const beforeTop =
     shell && editAboveCursor ? (view.coordsAtPos(anchorPos)?.top ?? null) : null
 
-  view.dispatch({ changes: change })
+  view.dispatch({ changes })
 
   if (!shell || beforeTop === null) return
 
-  const mappedPos = Math.max(
-    0,
-    Math.min(
-      view.state.doc.length,
-      mapAnchorOffset(anchorPos, change.from, change.to, change.insert.length)
-    )
-  )
+  const mappedPos = changes.mapPos(anchorPos)
 
   view.requestMeasure({
     read: (v) => v.coordsAtPos(mappedPos)?.top ?? null,

@@ -2,6 +2,7 @@ import { x25519 } from '@noble/curves/ed25519.js'
 import { ml_kem768 } from '@noble/post-quantum/ml-kem.js'
 import * as Y from 'yjs'
 import { detectDialectFromPath } from '../shared/dialect'
+import { SyncHost } from '../shared/editSync'
 import { extractLabels, parseBibtex } from '../shared/latexIndex'
 import type {
   BibEntry,
@@ -144,7 +145,7 @@ let ws: WebSocket | null = null
 let pqChannel: BrowserPqChannel | null = null
 let sendChain: Promise<void> = Promise.resolve()
 let ydoc = new Y.Doc()
-let docVersion = 1
+let guestSync = new SyncHost(0, '')
 let hasPdf = false
 let assetReqSeq = 0
 let lastPdfBlobUrl: string | null = null
@@ -375,11 +376,11 @@ function pushGuestLiveState(): void {
 function switchGuestFile(relPath: string): void {
   if (!sharedFiles.includes(relPath) || relPath === activeFile) return
   activeFile = relPath
-  docVersion += 1
+  guestSync = new SyncHost(guestSync.epoch + 1, activeYText().toString())
   emitToWebview({
     type: 'init',
     text: activeYText().toString(),
-    version: docVersion,
+    epoch: guestSync.epoch,
     settings: {
       fontFamily: 'serif',
       pageMaxWidth: 780,
@@ -474,13 +475,12 @@ function applyLocalDiffToYjs(nextText: string): void {
         return
 
       case 'edit': {
-        let next = activeYText().toString()
-        const sorted = [...msg.changes].sort((a, b) => b.from - a.from)
-        for (const ch of sorted) {
-          next = next.slice(0, ch.from) + ch.insert + next.slice(ch.to)
-        }
-        docVersion = msg.version
-        applyLocalDiffToYjs(next)
+        // Same page, so edits arrive one at a time and in order
+        const prepared = guestSync.prepare(msg)
+        if (!prepared) return
+        guestSync.commit(prepared)
+        applyLocalDiffToYjs(prepared.text)
+        emitToWebview({ type: 'editAck', epoch: guestSync.epoch, ack: prepared.seq })
         return
       }
 
@@ -733,10 +733,11 @@ window.addEventListener('DOMContentLoaded', () => {
           currentPeers = Array.isArray(msg.peers) ? (msg.peers as LiveSessionPeer[]) : []
           gate.classList.add('hidden')
 
+          guestSync = new SyncHost(guestSync.epoch + 1, activeYText().toString())
           emitToWebview({
             type: 'init',
             text: activeYText().toString(),
-            version: docVersion,
+            epoch: guestSync.epoch,
             settings: {
               fontFamily: 'serif',
               pageMaxWidth: 780,
@@ -763,12 +764,7 @@ window.addEventListener('DOMContentLoaded', () => {
           Y.applyUpdate(ydoc, fromBase64(msg.update), 'remote-update')
           const nextActive = activeYText().toString()
           if (nextActive !== prevActive) {
-            docVersion += 1
-            emitToWebview({
-              type: 'externalUpdate',
-              text: nextActive,
-              version: docVersion,
-            })
+            emitToWebview({ type: 'externalUpdate', ...guestSync.external(nextActive) })
           }
           return
         }

@@ -205,8 +205,9 @@ function createPageSetupDropdown(
   let currentSetup: PageSetup = parseSetupForDialect(view.state.doc.toString())
 
   const commitSetup = (patch: Partial<PageSetup>) => {
-    currentSetup = { ...currentSetup, ...patch }
     const docText = view.state.doc.toString()
+    // Start from the document as it is now, in case it changed since the menu was opened
+    currentSetup = { ...parseSetupForDialect(docText), ...patch }
     const nextText = applySetupForDialect(docText, currentSetup)
     if (nextText !== docText) {
       // Only replace up to \begin{document} so body selection stays intact

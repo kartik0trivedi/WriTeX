@@ -1,3 +1,4 @@
+import type { EditPayload, ExternalPayload } from './editSync'
 import type { GitDiffHunk } from './gitVisualDiff'
 import type { LayoutScan, MarkerState } from './layout'
 import type { ReviewMark } from './review'
@@ -120,15 +121,14 @@ export type HostToWebviewMessage =
   | {
       type: 'init'
       text: string
-      version: number
+      /** Identifies this load of the document; edits from an earlier one are ignored. */
+      epoch: number
       settings: EditorSettings
       selection?: SelectionRange
     }
-  | {
-      type: 'externalUpdate'
-      text: string
-      version: number
-    }
+  | ({ type: 'externalUpdate' } & ExternalPayload)
+  | { type: 'editAck'; epoch: number; ack: number }
+  | { type: 'syncReset'; epoch: number; text: string }
   | {
       type: 'settings'
       settings: EditorSettings
@@ -182,7 +182,7 @@ export type HostToWebviewMessage =
 
 export type WebviewToHostMessage =
   | { type: 'ready' }
-  | { type: 'edit'; version: number; changes: TextChange[] }
+  | ({ type: 'edit' } & EditPayload)
   | { type: 'selection'; anchor: number; head: number }
   | { type: 'requestCompletions' }
   | { type: 'resolveResource'; requestId: string; path: string }

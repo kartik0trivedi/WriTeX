@@ -12,6 +12,12 @@ All notable changes to **WriTeX** are documented in this file.
 - **Highlighting awkward selections:** Commenting on half a formula, several table cells, a heading, a list item, or `\verb` now adds a note after the selection instead of a `\highlight` that cannot compile.
 - **Author names and Windows line endings:** Special characters in author names no longer break the preamble, and replies on a new line in CRLF files stay in their thread.
 - **Long highlights in the PDF:** Documents newly set up for review use author-coloured text for `\highlight`, which wraps across lines instead of running off the page.
+- **Edits no longer land in the wrong place when a file changes outside the editor:** Typing while Git, a script, or a second tab changes the same file is now merged, so the screen and the file stay identical. If a file cannot be changed (e.g. read-only), the edit is undone on screen with a warning.
+- **Live sessions no longer drop simultaneous edits:** When the host types just as a guest's edit arrives, both are kept.
+- **Tables:** Column specs with nested braces (`@{}`, `p{3cm}`, `>{…}`, `*{n}{…}`) are read correctly, and **+ Col** keeps them intact. `\cmidrule`, `\addlinespace`, and similar commands are no longer shown as cell text. Clicking in and out of a cell never changes the file, cells containing a `%` comment open as source, and a half-typed cell survives an edit elsewhere in the document.
+- **Suggest mode tracks more edits:** Deleting or pasting across paragraphs, list items, headings, and table cells is tracked piece by piece; Replace All, drag-and-drop, and accented letters are tracked too. When an edit cannot be tracked, the editor says so.
+- **Page Setup changes only the setting you pick:** Custom margins, class options, commented-out lines, and spacing commands inside your own definitions are left alone, as are other `#set` arguments in Typst. Margin presets now replace `left=`/`right=`/`top=`/`bottom=` options, which used to override them.
+- **Git comparison:** Changes to non-breaking spaces are shown and can be reverted.
 
 ## [0.6.0] - 2026-12-23
 

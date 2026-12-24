@@ -1,3 +1,5 @@
+import { maskComments } from './layout'
+
 export type PaperSize = 'letterpaper' | 'a4paper' | 'a5paper' | 'legalpaper'
 export type FontSize = '10pt' | '11pt' | '12pt'
 export type MarginPreset = 'default' | 'normal' | 'narrow' | 'wide'
@@ -30,7 +32,7 @@ const MARGIN_VALUES: Record<Exclude<MarginPreset, 'default'>, string> = {
 }
 
 function getPreambleSlice(docText: string): { preamble: string; preambleEnd: number } {
-  const beginDoc = /\\begin\{document\}/.exec(docText)
+  const beginDoc = execOutsideComments(/\\begin\{document\}/, docText)
   if (!beginDoc) return { preamble: docText, preambleEnd: docText.length }
   return { preamble: docText.slice(0, beginDoc.index), preambleEnd: beginDoc.index }
 }
@@ -39,7 +41,7 @@ function getPreambleSlice(docText: string): { preamble: string; preambleEnd: num
  * Reads current Word/Presentation setup settings from a LaTeX document's preamble.
  */
 export function parsePageSetup(docText: string): PageSetup {
-  const { preamble } = getPreambleSlice(docText)
+  const preamble = maskComments(getPreambleSlice(docText).preamble)
 
   let hasPreamble = false
   let isPresentation = false
@@ -120,8 +122,29 @@ export function parsePageSetup(docText: string): PageSetup {
   }
 }
 
+const DOC_CLASS_RE = /\\documentclass(?:\[([^\]]*)\])?\{([^}]*)\}/
+const GEOMETRY_RE = /\\usepackage(?:\[([^\]]*)\])?\{geometry\}/
+/** Geometry options that set margins, which a margin preset replaces. */
+const MARGIN_OPTION_RE =
+  /^(?:margin|[hv]margin|left|right|top|bottom|inner|outer|lmargin|rmargin|tmargin|bmargin)\s*=/
+
+const splitOptions = (options: string | undefined): string[] =>
+  (options ?? '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean)
+
+/** Like `re.exec(text)`, but skips anything in a `%` comment. Offsets match `text`. */
+function execOutsideComments(re: RegExp, text: string): RegExpExecArray | null {
+  return re.exec(maskComments(text))
+}
+
+function replaceRange(text: string, from: number, length: number, insert: string): string {
+  return text.slice(0, from) + insert + text.slice(from + length)
+}
+
 function insertInPreamble(source: string, line: string): string {
-  const dc = /\\documentclass(?:\[[^\]]*\])?\{[^}]*\}[^\n]*\n?/.exec(source)
+  const dc = execOutsideComments(/\\documentclass(?:\[[^\]]*\])?\{[^}]*\}[^\n]*\n?/, source)
   if (dc) {
     const insertAt = dc.index + dc[0].length
     const prefix = source.slice(0, insertAt)
@@ -132,144 +155,142 @@ function insertInPreamble(source: string, line: string): string {
   return `${line}\n${source}`
 }
 
+/** Removes whole-line commands, but not ones in comments or inside the user's own definitions. */
+function removeTopLevel(preamble: string, re: RegExp): string {
+  const masked = maskComments(preamble)
+  let out = ''
+  let pos = 0
+  let depth = 0
+  let scanned = 0
+  for (const m of masked.matchAll(re)) {
+    for (; scanned < m.index; scanned++) {
+      if (masked[scanned] === '\\') scanned++
+      else if (masked[scanned] === '{') depth++
+      else if (masked[scanned] === '}') depth--
+    }
+    if (depth > 0) continue
+    out += preamble.slice(pos, m.index)
+    pos = m.index + m[0].length
+  }
+  return out + preamble.slice(pos)
+}
+
 /**
- * Losslessly updates the LaTeX preamble to reflect the chosen PageSetup,
- * preserving all other user packages, custom macros, and document content.
+ * Updates the LaTeX preamble with the settings in `next` that differ from the document's own,
+ * and leaves everything else as the author wrote it.
  * If the document has no `\documentclass` yet, wraps the existing text in an article preamble first.
  */
 export function applyPageSetup(docText: string, next: PageSetup): string {
   let workingText = docText
-  if (!/\\documentclass(?:\[[^\]]*\])?\{[^}]*\}/.test(workingText)) {
+  if (!execOutsideComments(DOC_CLASS_RE, workingText)) {
     const trimmed = workingText.trim()
     workingText = `\\documentclass[${next.paperSize}, ${next.fontSize}]{article}\n\\usepackage{amsmath, amssymb}\n\\usepackage{graphicx}\n\\usepackage{hyperref}\n\n\\begin{document}\n\n${trimmed}\n\n\\end{document}\n`
   }
 
+  const current = parsePageSetup(workingText)
+  const changed = (key: keyof PageSetup) => current[key] !== next[key]
   const { preamble, preambleEnd } = getPreambleSlice(workingText)
-  let updatedPreamble = preamble
+  const body = workingText.slice(preambleEnd)
+  let updated = preamble
 
-  const docClassRe = /\\documentclass(?:\[([^\]]*)\])?\{([^}]*)\}/
-  const docClassMatch = docClassRe.exec(updatedPreamble)
+  const setClassOptions = (added: string[], isReplaced: (option: string) => boolean) => {
+    const match = execOutsideComments(DOC_CLASS_RE, updated)
+    if (!match) return
+    const options = [...added, ...splitOptions(match[1]).filter((o) => !isReplaced(o))]
+    const list = options.length > 0 ? `[${options.join(', ')}]` : ''
+    updated = replaceRange(updated, match.index, match[0].length, `\\documentclass${list}{${match[2]}}`)
+  }
 
   // Presentation (Beamer) mode — only touch aspectratio & \usetheme, never inject geometry
-  if (next.isPresentation && docClassMatch && docClassMatch[2].trim() === 'beamer') {
-    const existingOpts = docClassMatch[1]
-      ? docClassMatch[1]
-          .split(',')
-          .map((o) => o.trim())
-          .filter((o) => o && !o.startsWith('aspectratio='))
-      : []
-    const newOpts = [`aspectratio=${next.beamerAspect}`, ...existingOpts]
-    updatedPreamble = updatedPreamble.replace(
-      docClassRe,
-      `\\documentclass[${newOpts.join(', ')}]{beamer}`
-    )
-
-    updatedPreamble = updatedPreamble.replace(/^[ \t]*\\usetheme\{[^}]*\}[ \t]*\n?/gm, '')
-    if (next.beamerTheme !== 'default') {
-      updatedPreamble = insertInPreamble(updatedPreamble, `\\usetheme{${next.beamerTheme}}`)
+  if (next.isPresentation && current.isPresentation) {
+    if (changed('beamerAspect')) {
+      setClassOptions([`aspectratio=${next.beamerAspect}`], (o) => o.startsWith('aspectratio='))
     }
-    return updatedPreamble + workingText.slice(preambleEnd)
+    if (changed('beamerTheme')) {
+      updated = removeTopLevel(updated, /^[ \t]*\\usetheme(?:\[[^\]]*\])?\{[^}]*\}[ \t]*\n?/gm)
+      if (next.beamerTheme !== 'default') {
+        updated = insertInPreamble(updated, `\\usetheme{${next.beamerTheme}}`)
+      }
+    }
+    return updated + body
   }
 
   // Standard Document mode
-  if (docClassMatch) {
-    const existingOpts = docClassMatch[1]
-      ? docClassMatch[1]
-          .split(',')
-          .map((o) => o.trim())
-          .filter(Boolean)
-      : []
-
-    const filtered = existingOpts.filter(
-      (o) => !PAPER_SIZES.has(o) && !FONT_SIZES.has(o) && o !== 'onecolumn' && o !== 'twocolumn'
+  const classOptions: string[] = []
+  if (changed('paperSize')) classOptions.push(next.paperSize)
+  if (changed('fontSize')) classOptions.push(next.fontSize)
+  if (changed('columns') && next.columns === 'twocolumn') classOptions.push('twocolumn')
+  if (changed('paperSize') || changed('fontSize') || changed('columns')) {
+    setClassOptions(
+      classOptions,
+      (o) =>
+        (changed('paperSize') && PAPER_SIZES.has(o)) ||
+        (changed('fontSize') && FONT_SIZES.has(o)) ||
+        (changed('columns') && (o === 'onecolumn' || o === 'twocolumn'))
     )
-
-    const newOpts: string[] = [next.paperSize, next.fontSize]
-    if (next.columns === 'twocolumn') newOpts.push('twocolumn')
-    newOpts.push(...filtered)
-
-    const replacement = `\\documentclass[${newOpts.join(', ')}]{${docClassMatch[2]}}`
-    updatedPreamble = updatedPreamble.replace(docClassRe, replacement)
   }
 
   // Update or insert \usepackage[...]{geometry}
-  const geoRe = /\\usepackage(?:\[([^\]]*)\])?\{geometry\}/
-  const geoMatch = geoRe.exec(updatedPreamble)
-  if (next.margins !== 'default') {
-    const marginVal = MARGIN_VALUES[next.margins]
-    if (geoMatch) {
-      const existing = geoMatch[1]
-        ? geoMatch[1]
-            .split(',')
-            .map((o) => o.trim())
-            .filter(Boolean)
-        : []
-      const filtered = existing.filter(
-        (o) => !PAPER_SIZES.has(o) && !/^margin\s*=/.test(o)
-      )
-      const newOpts = [next.paperSize, `margin=${marginVal}`, ...filtered]
-      updatedPreamble = updatedPreamble.replace(
-        geoRe,
-        `\\usepackage[${newOpts.join(', ')}]{geometry}`
-      )
-    } else {
-      updatedPreamble = insertInPreamble(
-        updatedPreamble,
-        `\\usepackage[${next.paperSize}, margin=${marginVal}]{geometry}`
-      )
+  const geometry = execOutsideComments(GEOMETRY_RE, updated)
+  const margin = next.margins === 'default' ? [] : [`margin=${MARGIN_VALUES[next.margins]}`]
+  if (geometry) {
+    const existing = splitOptions(geometry[1])
+    const paper = changed('paperSize') && existing.some((o) => PAPER_SIZES.has(o))
+    if (paper || changed('margins')) {
+      const options = [
+        ...(paper ? [next.paperSize] : []),
+        ...(changed('margins') ? margin : []),
+        ...existing.filter(
+          (o) => !(paper && PAPER_SIZES.has(o)) && !(changed('margins') && MARGIN_OPTION_RE.test(o))
+        ),
+      ]
+      const list = options.length > 0 ? `[${options.join(', ')}]` : ''
+      updated = replaceRange(updated, geometry.index, geometry[0].length, `\\usepackage${list}{geometry}`)
     }
-  } else if (geoMatch && geoMatch[1]) {
-    const existing = geoMatch[1]
-      .split(',')
-      .map((o) => o.trim())
-      .filter((o) => o && !PAPER_SIZES.has(o) && !/^margin\s*=/.test(o))
-    const newOpts = [next.paperSize, ...existing]
-    updatedPreamble = updatedPreamble.replace(
-      geoRe,
-      `\\usepackage[${newOpts.join(', ')}]{geometry}`
-    )
+  } else if (changed('margins') && margin.length > 0) {
+    const options = changed('paperSize') ? [next.paperSize, ...margin] : margin
+    updated = insertInPreamble(updated, `\\usepackage[${options.join(', ')}]{geometry}`)
   }
 
   // Update or insert line spacing (setspace)
-  updatedPreamble = updatedPreamble.replace(
-    /^[ \t]*\\(?:singlespacing|onehalfspacing|doublespacing|setstretch\{[^}]*\})[ \t]*\n?/gm,
-    ''
-  )
-
-  if (next.lineSpacing !== 'single') {
-    const spacingCmd =
-      next.lineSpacing === 'double'
-        ? '\\doublespacing'
-        : next.lineSpacing === '1.5'
-          ? '\\onehalfspacing'
-          : '\\setstretch{1.15}'
-
-    if (/\\usepackage(?:\[[^\]]*\])?\{setspace\}/.test(updatedPreamble)) {
-      updatedPreamble = updatedPreamble.replace(
-        /(\\usepackage(?:\[[^\]]*\])?\{setspace\}[^\n]*\n?)/,
-        `$1${spacingCmd}\n`
-      )
-    } else {
-      updatedPreamble = insertInPreamble(
-        updatedPreamble,
-        `\\usepackage{setspace}\n${spacingCmd}`
-      )
+  if (changed('lineSpacing')) {
+    updated = removeTopLevel(
+      updated,
+      /^[ \t]*\\(?:singlespacing|onehalfspacing|doublespacing|setstretch\{[^}]*\})(?![a-zA-Z])[ \t]*\n?/gm
+    )
+    if (next.lineSpacing !== 'single') {
+      const command =
+        next.lineSpacing === 'double'
+          ? '\\doublespacing'
+          : next.lineSpacing === '1.5'
+            ? '\\onehalfspacing'
+            : '\\setstretch{1.15}'
+      const setspace = execOutsideComments(/\\usepackage(?:\[[^\]]*\])?\{setspace\}[^\n]*\n?/, updated)
+      if (setspace) {
+        const at = setspace.index + setspace[0].length
+        const newline = setspace[0].endsWith('\n') ? '' : '\n'
+        updated = replaceRange(updated, at, 0, `${newline}${command}\n`)
+      } else {
+        updated = insertInPreamble(updated, `\\usepackage{setspace}\n${command}`)
+      }
     }
   }
 
   // Update or insert footnote numbering style (\renewcommand{\thefootnote}{...})
-  updatedPreamble = updatedPreamble.replace(
-    /^[ \t]*\\renewcommand\*?\{\\thefootnote\}\{[^}]*\{footnote\}\}[ \t]*(?:%[^\n]*)?\n?/gm,
-    ''
-  )
-  if (next.footnoteStyle !== 'arabic') {
-    updatedPreamble = insertInPreamble(
-      updatedPreamble,
-      `\\renewcommand{\\thefootnote}{\\${next.footnoteStyle}{footnote}}`
+  if (changed('footnoteStyle')) {
+    updated = removeTopLevel(
+      updated,
+      /^[ \t]*\\renewcommand\*?\{\\thefootnote\}\{[^}]*\{footnote\}\}[ \t]*\n?/gm
     )
+    if (next.footnoteStyle !== 'arabic') {
+      updated = insertInPreamble(
+        updated,
+        `\\renewcommand{\\thefootnote}{\\${next.footnoteStyle}{footnote}}`
+      )
+    }
   }
 
-  return updatedPreamble + workingText.slice(preambleEnd)
+  return updated + body
 }
 
 const FNSYMBOLS = ['*', '†', '‡', '§', '¶', '‖', '**', '††', '‡‡']
