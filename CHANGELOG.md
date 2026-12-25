@@ -5,11 +5,13 @@ All notable changes to **WriTeX** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Page zoom:** Make the whole page larger or smaller, from 50% to 200%, with **− 100% +** in the bottom bar or `Cmd/Ctrl+Shift+Alt+=` / `-` / `0`. It scales text, equations, tables, and images together, and does not change the document or PDF. Your level is remembered (`writex.pageZoom`).
 - **Review from the keyboard:** `Cmd/Ctrl+Alt+Enter` accepts a suggestion, `Cmd/Ctrl+Alt+Backspace` rejects it, and `Cmd/Ctrl+Alt+.` / `Cmd/Ctrl+Alt+,` go to the next or previous one.
 - **Accept or reject a whole passage:** Select text that contains suggestions, and the floating toolbar offers **Accept** and **Reject** for all of them. One undo brings them back.
 - **Help while writing rule packs:** `.writex/*.json` files now get autocomplete, descriptions, and warnings for mistakes, for LaTeX and Typst.
 
 ### Fixed
+- **Typewriter mode turning itself off:** Changing any WriTeX setting no longer resets Typewriter mode in open documents.
 - **Broken citations in Suggest mode:** In longer LaTeX documents, editing a citation key, label, or formula before WriTeX had finished reading the file could put tracking markup inside it.
 - **Sidebar buttons that seemed to do nothing:** **Review** (commands not understood) and **Inspect preamble** open their details in the **Edit** section at the bottom of the sidebar, and now scroll to it.
 - **Rule pack options that did nothing:** `hasRule`, the `structured` role with `argRoles`, and the environment roles `quote`, `verbatim`, `abstract`, and `hide-tags` now work for LaTeX.

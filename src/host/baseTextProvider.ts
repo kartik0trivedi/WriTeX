@@ -17,6 +17,7 @@ import {
   normalizeToLf,
 } from '../shared/textDiff'
 import { initialsOf } from '../shared/review'
+import { DEFAULT_ZOOM, clampZoom, stepZoom } from '../shared/pageZoom'
 import { getStoredSelection, setStoredSelection } from './editorToggle'
 import { DocumentSync } from './documentSync'
 import { registerPdfSyncPanel } from './pdfSync'
@@ -74,6 +75,7 @@ export function readWritexSettings(uri?: vscode.Uri): EditorSettings {
   const dialect = uri ? detectDialectFromPath(uri.fsPath) : 'latex'
   const fontFamily = config.get<FontFamilySetting>('fontFamily', 'serif')
   const pageMaxWidth = config.get<number>('pageMaxWidth', 780)
+  const pageZoom = clampZoom(config.get<number>('pageZoom', DEFAULT_ZOOM))
   const showLineNumbers = config.get<boolean>('showLineNumbers', false)
   const showToolbar = config.get<boolean>('showToolbar', true)
   const typewriterMode = config.get<boolean>('typewriterMode', false)
@@ -81,11 +83,46 @@ export function readWritexSettings(uri?: vscode.Uri): EditorSettings {
     dialect,
     fontFamily,
     pageMaxWidth,
+    pageZoom,
     showLineNumbers,
     showToolbar,
     typewriterMode,
     reviewAuthor: reviewAuthor(uri),
   }
+}
+
+let zoomTarget: number | undefined
+let zoomSaved: Promise<void> = Promise.resolve()
+
+/** Saves the page zoom, which reaches every open editor as a settings change. */
+export function savePageZoom(percent: number): void {
+  const next = clampZoom(percent)
+  zoomTarget = next
+  zoomSaved = zoomSaved.then(async () => {
+    if (zoomTarget !== next) return
+    const config = vscode.workspace.getConfiguration('writex')
+    // A workspace value wins over the user's, so change the one in use
+    const inWorkspace = config.inspect('pageZoom')?.workspaceValue !== undefined
+    try {
+      await config.update(
+        'pageZoom',
+        next === DEFAULT_ZOOM && !inWorkspace ? undefined : next,
+        inWorkspace ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global
+      )
+    } catch (err) {
+      void vscode.window.showWarningMessage(
+        `WriTeX: could not save the page zoom (${err instanceof Error ? err.message : String(err)}).`
+      )
+    }
+    if (zoomTarget === next) zoomTarget = undefined
+  })
+}
+
+/** Zoom commands. A held key can repeat faster than settings are saved, so step from the target. */
+export function changePageZoom(direction: 1 | -1 | 0): void {
+  const saved = vscode.workspace.getConfiguration('writex').get<number>('pageZoom', DEFAULT_ZOOM)
+  const current = zoomTarget ?? clampZoom(saved)
+  savePageZoom(direction === 0 ? DEFAULT_ZOOM : stepZoom(current, direction))
 }
 
 export function buildEditorWebviewHtml(extensionUri: vscode.Uri, webview: vscode.Webview): string {
@@ -204,6 +241,9 @@ export abstract class BaseTextEditorProvider implements vscode.CustomTextEditorP
           break
         case 'selection':
           setStoredSelection(document.uri, { anchor: message.anchor, head: message.head })
+          break
+        case 'setPageZoom':
+          savePageZoom(message.percent)
           break
         case 'openLink':
           if (/^https?:\/\//i.test(message.url)) {

@@ -182,6 +182,7 @@ VS Code and VSCodium suggest and check these options as you type in a `.writex/*
 | Toggle Visual / Source view        | `Cmd+Alt+E`                     | `Ctrl+Alt+E`                     |
 | Build PDF (via LaTeX Workshop)     | `Cmd+Alt+B`                     | `Ctrl+Alt+B`                     |
 | Insert citation from Zotero        | `Cmd+Alt+C`                     | `Ctrl+Alt+C`                     |
+| Zoom page in / out / reset         | `Cmd+Shift+Alt+=` / `-` / `0`   | `Ctrl+Shift+Alt+=` / `-` / `0`   |
 | Bold / Italic / Code / Inline Math | `Cmd+B` / `I` / `E` / `M` | `Ctrl+B` / `I` / `E` / `M` |
 
 ## FAQ

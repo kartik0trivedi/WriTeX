@@ -55,6 +55,7 @@ import {
 import { StarterStripController } from './ui/starterStrip'
 import { setSuggestionHooks, suggestionPopover } from './ui/suggestionPopover'
 import { StatusFooterController } from './ui/statusFooter'
+import { getPageZoom, setPageZoom } from './ui/pageZoom'
 import { mountTopToolbar } from './ui/topToolbar'
 import './styles/canvas.css'
 import './styles/toolbar.css'
@@ -83,6 +84,8 @@ let layoutRevision = 0
 let reviewAuthor = { id: 'ME', name: 'Me' }
 let suggestOnly = false
 let layoutReportTimer: number | undefined
+let zoomSaveTimer: number | undefined
+let typewriterSetting: boolean | undefined
 
 const lineNumbersCompartment = new Compartment()
 
@@ -211,6 +214,17 @@ function requestImagePick(): Promise<string | undefined> {
   })
 }
 
+/** Zooms from the footer, and saves the level once the clicking stops. */
+function changePageZoom(percent: number): void {
+  setPageZoom(percent, editorView)
+  statusFooter?.setZoom(getPageZoom())
+  if (zoomSaveTimer !== undefined) window.clearTimeout(zoomSaveTimer)
+  zoomSaveTimer = window.setTimeout(() => {
+    zoomSaveTimer = undefined
+    vscode.postMessage({ type: 'setPageZoom', percent: getPageZoom() })
+  }, 300)
+}
+
 function applySettings(settings: EditorSettings): void {
   if (settings.reviewAuthor) reviewAuthor = settings.reviewAuthor
   document.body.dataset.font = settings.fontFamily
@@ -219,18 +233,25 @@ function applySettings(settings: EditorSettings): void {
     '--wx-page-max-width',
     `${Math.max(520, Math.min(1400, settings.pageMaxWidth))}px`
   )
+  // A level still waiting to be saved is newer than the one in these settings
+  if (settings.pageZoom !== undefined && zoomSaveTimer === undefined) {
+    setPageZoom(settings.pageZoom, editorView)
+    statusFooter?.setZoom(getPageZoom())
+  }
+  // Any settings change arrives here, so leave Typewriter mode alone unless its own setting changed
+  const typewriter =
+    settings.typewriterMode !== typewriterSetting ? settings.typewriterMode : undefined
+  typewriterSetting = settings.typewriterMode
   if (editorView) {
     editorView.dispatch({
       effects: [
         lineNumbersCompartment.reconfigure(settings.showLineNumbers ? lineNumbers() : []),
-        ...(typeof settings.typewriterMode === 'boolean'
-          ? [setTypewriterEffect.of(settings.typewriterMode)]
-          : []),
+        ...(typewriter !== undefined ? [setTypewriterEffect.of(typewriter)] : []),
       ],
     })
-    if (typeof settings.typewriterMode === 'boolean') {
-      statusFooter?.setTypewriterActive(settings.typewriterMode)
-      topToolbarHandle?.setTypewriterActive(settings.typewriterMode)
+    if (typewriter !== undefined) {
+      statusFooter?.setTypewriterActive(typewriter)
+      topToolbarHandle?.setTypewriterActive(typewriter)
     }
   }
   topToolbarHandle?.setCapabilities(settings.capabilities)
@@ -464,7 +485,9 @@ function mountEditor(
           topToolbarHandle?.openPageSetup()
         },
         toggleTypewriter,
-        initialTw
+        initialTw,
+        changePageZoom,
+        getPageZoom()
       )
     : null
 }

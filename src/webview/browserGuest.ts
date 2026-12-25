@@ -532,6 +532,10 @@ function applyLocalDiffToYjs(nextText: string): void {
         }
         return
 
+      case 'setPageZoom':
+        // Kept by the page for as long as it is open; there are no settings to save it in
+        return
+
       case 'openLink':
         if (/^https?:\/\//i.test(msg.url)) {
           window.open(msg.url, '_blank', 'noopener')

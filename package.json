@@ -141,6 +141,18 @@
         "command": "writex.syncToPdf",
         "title": "WriTeX: Sync Cursor to PDF (Forward SyncTeX)",
         "icon": "$(target)"
+      },
+      {
+        "command": "writex.zoomPageIn",
+        "title": "WriTeX: Zoom Page In"
+      },
+      {
+        "command": "writex.zoomPageOut",
+        "title": "WriTeX: Zoom Page Out"
+      },
+      {
+        "command": "writex.resetPageZoom",
+        "title": "WriTeX: Reset Page Zoom"
       }
     ],
     "keybindings": [
@@ -173,6 +185,24 @@
         "key": "ctrl+s",
         "mac": "cmd+s",
         "when": "(activeCustomEditorId == writex.texEditor || activeCustomEditorId == writex.typEditor) && !config.writex.formatOnSave"
+      },
+      {
+        "command": "writex.zoomPageIn",
+        "key": "ctrl+shift+alt+=",
+        "mac": "cmd+shift+alt+=",
+        "when": "activeCustomEditorId == writex.texEditor || activeCustomEditorId == writex.typEditor || activeWebviewPanelId == writex.liveGuest"
+      },
+      {
+        "command": "writex.zoomPageOut",
+        "key": "ctrl+shift+alt+-",
+        "mac": "cmd+shift+alt+-",
+        "when": "activeCustomEditorId == writex.texEditor || activeCustomEditorId == writex.typEditor || activeWebviewPanelId == writex.liveGuest"
+      },
+      {
+        "command": "writex.resetPageZoom",
+        "key": "ctrl+shift+alt+0",
+        "mac": "cmd+shift+alt+0",
+        "when": "activeCustomEditorId == writex.texEditor || activeCustomEditorId == writex.typEditor || activeWebviewPanelId == writex.liveGuest"
       }
     ],
     "menus": {
@@ -208,6 +238,13 @@
           "minimum": 520,
           "maximum": 1400,
           "description": "Maximum width (px) of the centered writing column."
+        },
+        "writex.pageZoom": {
+          "type": "number",
+          "default": 100,
+          "minimum": 50,
+          "maximum": 200,
+          "description": "Size of the page on screen, in percent. Scales text, equations, tables, and images together without changing the document or PDF."
         },
         "writex.showLineNumbers": {
           "type": "boolean",

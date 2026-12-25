@@ -308,6 +308,26 @@ body[data-toolbar='false'] .writex-topbar {
   background: var(--wx-surface-subtle);
 }
 
+.wx-footer-zoom {
+  display: inline-flex;
+  align-items: center;
+}
+
+.wx-footer-zoom-level {
+  min-width: 4.4em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.wx-footer-page-btn[aria-disabled='true'] {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.wx-footer-page-btn:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder, var(--wx-accent));
+}
+
 .wx-footer-tw-btn.active {
   color: var(--wx-accent);
   background: color-mix(in srgb, var(--wx-accent) 14%, transparent);

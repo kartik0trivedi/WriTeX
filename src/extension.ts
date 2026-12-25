@@ -1,4 +1,5 @@
 import * as vscode from 'vscode'
+import { changePageZoom } from './host/baseTextProvider'
 import { openSourceEditor, openVisualEditor, toggleEditor } from './host/editorToggle'
 import { buildPdf, setLiveSessionSafetyHook, viewPdf } from './host/latexBridge'
 import { LiveSessionManager } from './host/liveSessionManager'
@@ -30,6 +31,9 @@ export function activate(context: vscode.ExtensionContext): void {
     TypEditorProvider.register(context, sidebar, liveSessions),
     vscode.commands.registerCommand('writex.toggleLayoutMarkers', () => sidebar.toggleMarkers()),
     vscode.commands.registerCommand('writex.insertCitation', () => sidebar.insertCitationInActiveEditor()),
+    vscode.commands.registerCommand('writex.zoomPageIn', () => changePageZoom(1)),
+    vscode.commands.registerCommand('writex.zoomPageOut', () => changePageZoom(-1)),
+    vscode.commands.registerCommand('writex.resetPageZoom', () => changePageZoom(0)),
     vscode.commands.registerCommand('writex.toggleEditor', toggleEditor),
     vscode.commands.registerCommand('writex.openVisual', openVisualEditor),
     vscode.commands.registerCommand('writex.openSource', openSourceEditor),

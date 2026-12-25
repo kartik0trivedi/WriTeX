@@ -21,7 +21,13 @@ import { HostFileMerge, SyncHost } from '../shared/editSync'
 import { parseChangesAuthors } from '../shared/review'
 import { denormalizeLineEndings, lfOffsetToHostOffset, normalizeToLf } from '../shared/textDiff'
 import { extractTypstLabels } from '../shared/typstIndex'
-import { buildEditorWebviewHtml, gitUserEmail, readWritexSettings, reviewAuthor } from './baseTextProvider'
+import {
+  buildEditorWebviewHtml,
+  gitUserEmail,
+  readWritexSettings,
+  reviewAuthor,
+  savePageZoom,
+} from './baseTextProvider'
 import { LiveSessionClient } from './liveSessionClient'
 import { LiveSessionServer, getLanIpv4, getTailscaleIpv4 } from './liveSessionServer'
 import { collectStyleRulesForDocument } from './packageIntrospector'
@@ -849,18 +855,36 @@ export class LiveSessionManager implements vscode.Disposable {
       panel.webview.html = buildEditorWebviewHtml(this.context.extensionUri, panel.webview)
       const sidebarReg = this.guestPanelBridge?.registerGuestPanel(panel, admitted.entryFile)
 
+      const guestSettings = () => {
+        const settings = readWritexSettings()
+        settings.dialect = detectDialectFromPath(this.guestActiveFile || admitted.entryFile)
+        settings.reviewAuthor = { id: admitted.assignedAuthorId, name: admitted.assignedName }
+        settings.capabilities = {
+          zotero: false,
+          sourceToggle: false,
+          imageUpload: false,
+          buildPdf: false,
+        }
+        return settings
+      }
+      const zoomListener = vscode.workspace.onDidChangeConfiguration((event) => {
+        if (!event.affectsConfiguration('writex.pageZoom')) return
+        void panel.webview.postMessage({
+          type: 'settings',
+          settings: guestSettings(),
+        } satisfies HostToWebviewMessage)
+      })
+      panel.onDidDispose(() => zoomListener.dispose())
+
       panel.webview.onDidReceiveMessage((msg: WebviewToHostMessage) => {
         this.guestPanelBridge?.observeGuestMessage(panel, msg)
+        if (msg.type === 'setPageZoom') {
+          savePageZoom(msg.percent)
+          return
+        }
+
         if (msg.type === 'ready') {
-          const settings = readWritexSettings()
-          settings.dialect = detectDialectFromPath(this.guestActiveFile || admitted.entryFile)
-          settings.reviewAuthor = { id: admitted.assignedAuthorId, name: admitted.assignedName }
-          settings.capabilities = {
-            zotero: false,
-            sourceToggle: false,
-            imageUpload: false,
-            buildPdf: false,
-          }
+          const settings = guestSettings()
           this.resetGuestSync(this.guestSync.text)
           void panel.webview.postMessage({
             type: 'init',

@@ -3,6 +3,7 @@
  * commented `\highlight`) are shown as cards beside the page, level with the text
  * they refer to. Cards are edited in place; replies and resolving write LaTeX back.
  */
+import { getPageScale } from './pageZoom'
 import type { Extension } from '@codemirror/state'
 import { type EditorView, ViewPlugin, type ViewUpdate, keymap } from '@codemirror/view'
 import {
@@ -58,8 +59,12 @@ const CARD_GAP = 8
 export function canShowCommentRail(state: import('@codemirror/state').EditorState): boolean {
   const { markup } = getReviewView(state)
   if (markup === 'none') return false
-  const shellWidth = document.getElementById('writex-shell')?.clientWidth ?? 0
-  return shellWidth >= MIN_PAGE + RAIL_WIDTH + RAIL_GAP + 56
+  return railFits(document.getElementById('writex-shell'))
+}
+
+/** Whether the zoomed page and the comment margin fit side by side. */
+function railFits(shell: HTMLElement | null): boolean {
+  return (shell?.clientWidth ?? 0) >= (MIN_PAGE + RAIL_WIDTH + RAIL_GAP) * getPageScale() + 56
 }
 
 interface Measured {
@@ -197,14 +202,15 @@ export function commentRail(): Extension {
         const threads = hasCommentSyntax(doc)
           ? groupCommentThreads(doc, scanDialectMarks(doc))
           : []
-        const shellWidth = this.shell?.clientWidth ?? 0
-        const want = markup !== 'none' && threads.length > 0 && shellWidth >= MIN_PAGE + RAIL_WIDTH + RAIL_GAP + 56
+        const want = markup !== 'none' && threads.length > 0 && railFits(this.shell)
         const pageTop = this.page?.getBoundingClientRect().top ?? 0
+        // Screen pixels here, page pixels for the cards
+        const scale = getPageScale()
         const ys = threads.map((t) => {
           const pos = Math.min(anchorPos(t), state.doc.length)
           const coords = view.coordsAtPos(pos)
-          if (coords) return coords.top - pageTop
-          return view.lineBlockAt(pos).top + view.documentTop - pageTop
+          if (coords) return (coords.top - pageTop) / scale
+          return view.lineBlockAt(pos).top + (view.documentTop - pageTop) / scale
         })
         const head = state.selection.main.head
         const active = threads.findIndex((t) => head >= t.from && head <= t.to)

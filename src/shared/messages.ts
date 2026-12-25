@@ -20,6 +20,8 @@ export interface EditorSettings {
   dialect?: DocumentDialect
   fontFamily: FontFamilySetting
   pageMaxWidth: number
+  /** Size of the page on screen, in percent. Left out where the host does not store it. */
+  pageZoom?: number
   showLineNumbers: boolean
   showToolbar: boolean
   /** Keep the active editing line centered vertically while typing (opt-in). */
@@ -193,6 +195,7 @@ export type WebviewToHostMessage =
   | { type: 'runCommand'; command: 'toggleSource' | 'buildPdf' | 'viewPdf' | 'syncToPdf' }
   | { type: 'layoutReport'; report: LayoutReport }
   | { type: 'markersChanged'; state: MarkerState }
+  | { type: 'setPageZoom'; percent: number }
   | { type: 'openInclude'; command: string; target: string }
   | { type: 'ensureReviewSetup' }
   | { type: 'insertCitation' }

@@ -1,5 +1,7 @@
 :root {
   --wx-page-max-width: 780px;
+  /* Page zoom, set by ui/pageZoom.ts */
+  --wx-zoom: 1;
   /* Layout category colours (theme-aware, shared with the WriTeX sidebar) */
   --wx-cat-spacing: var(--vscode-charts-orange, #d18616);
   --wx-cat-break: var(--vscode-charts-red, #e5534b);
@@ -57,11 +59,12 @@ body[data-font='monospace'] {
   position: relative;
   width: 100%;
   max-width: var(--wx-page-max-width);
+  zoom: var(--wx-zoom);
 }
 
 /* Room for the comment margin to the right of the page */
 .writex-shell.wx-rail-on {
-  padding-right: calc(28px + 260px + 28px);
+  padding-right: calc(28px + (260px + 28px) * var(--wx-zoom));
 }
 
 /* Extra bottom scroll space so Typewriter Mode can center the last line */
@@ -939,7 +942,7 @@ body[data-font='monospace'] {
   display: flex;
   align-items: center;
   gap: 4px;
-  max-width: calc(100vw - 24px);
+  max-width: calc((100vw - 24px) / var(--wx-zoom));
   box-sizing: border-box;
   margin-bottom: 4px;
   padding: 4px 6px 4px 10px;
@@ -1000,6 +1003,12 @@ body[data-font='monospace'] {
   padding-left: 4px;
   border-left: 1px solid var(--vscode-editorWidget-border, rgba(128, 128, 128, 0.28));
   font-variant-numeric: tabular-nums;
+}
+
+/* Pop-ups grow with the page, but stay readable when it is zoomed out */
+.wx-suggestion-popover > *,
+.cm-tooltip-autocomplete > ul {
+  zoom: max(1, 1 / var(--wx-zoom));
 }
 
 .wx-suggestion-popover .wx-sp-step {
