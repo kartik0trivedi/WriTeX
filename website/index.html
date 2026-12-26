@@ -3,13 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>WriTeX: a visual LaTeX and Typst editor for VS Code</title>
-<meta name="description" content="Write LaTeX and Typst on a page instead of in code. Free, open source, and local. Margin comments, suggested edits, and encrypted live co-writing in VS Code and VSCodium.">
-<link rel="canonical" href="https://kartik0trivedi.github.io/WriTeX/">
-<meta property="og:title" content="WriTeX">
-<meta property="og:description" content="Write LaTeX and Typst on a page instead of in code. Free, open source, and local.">
-<meta property="og:image" content="https://kartik0trivedi.github.io/WriTeX/book/img/page.webp">
-<meta property="og:url" content="https://kartik0trivedi.github.io/WriTeX/">
+<title>WriTeX: Visual LaTeX and Typst Editor for VS Code</title>
+<meta name="description" content="WriTeX is a free visual (WYSIWYG) LaTeX and Typst editor for VS Code and VSCodium, with margin comments, tracked changes, Zotero, and live co-editing.">
+<link rel="canonical" href="https://kartiktrivedi.in/WriTeX/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="WriTeX">
+<meta property="og:title" content="WriTeX: Visual LaTeX and Typst Editor for VS Code">
+<meta property="og:description" content="Write LaTeX like a document. Free, open source, and on your own computer.">
+<meta property="og:url" content="https://kartiktrivedi.in/WriTeX/">
+<meta property="og:image" content="https://kartiktrivedi.in/WriTeX/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="WriTeX showing a LaTeX paper as a page, with a tracked change">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"SoftwareApplication","name":"WriTeX","url":"https://kartiktrivedi.in/WriTeX/","description":"A free visual LaTeX and Typst editor for VS Code and VSCodium.","applicationCategory":"BusinessApplication","operatingSystem":"macOS, Windows, Linux","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"license":"https://github.com/kartik0trivedi/WriTeX/blob/main/LICENSE","downloadUrl":"https://open-vsx.org/extension/writex/writex","author":{"@type":"Person","name":"Kartik Trivedi","url":"https://kartiktrivedi.in/"},"sameAs":["https://github.com/kartik0trivedi/WriTeX","https://doi.org/10.5281/zenodo.25459793"]}
+</script>
 <link rel="icon" href="logo.svg" type="image/svg+xml">
 <style>
 @font-face{font-family:"CM";src:url(fonts/KaTeX_Main-Regular.woff2) format("woff2");font-weight:400;font-display:swap}
@@ -32,15 +41,13 @@ nav{display:flex;flex-wrap:wrap;align-items:center;gap:6px 26px;padding-block:18
 nav a{color:var(--ink);text-decoration:none;padding-block:8px}
 nav a:hover{text-decoration:underline}
 nav .home{display:flex;align-items:center;gap:10px;font:700 23px "CM",Georgia,serif;margin-right:auto}
-.hero{padding-block:clamp(28px,5vw,64px) clamp(36px,5vw,60px);display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:24px 48px;align-items:center}
+.hero{padding-block:clamp(28px,5vw,64px) clamp(36px,5vw,60px)}
 h1{font-size:clamp(36px,5.9vw,68px)}
-h1 del{color:var(--del);text-decoration-thickness:.055em;font-weight:400}
-h1 del,h1 ins{white-space:nowrap}
+h1 .cut{white-space:nowrap;color:var(--del);font-weight:400;text-decoration:line-through;text-decoration-thickness:.055em}
+h1 .cut::before{content:"like code"/""}
+h1 ins{white-space:nowrap}
 h1 ins{color:var(--add);background:var(--addbg);text-decoration-thickness:.045em;text-underline-offset:.13em}
-.lead{font-size:clamp(18px,1.7vw,21px);color:var(--soft);margin-top:22px}
-.note{border:1px solid var(--line);border-radius:8px;padding:16px 18px;font-size:15.5px;line-height:1.5;box-shadow:0 3px 12px rgb(31 42 68/.09)}
-.note b{display:flex;align-items:center;gap:9px;margin-bottom:6px}
-.note i{font-style:normal;font-size:12px;font-weight:700;background:#b4530f;color:#fff;border-radius:50%;width:28px;height:28px;display:grid;place-items:center}
+.lead{max-width:56ch;font-size:clamp(18px,1.7vw,21px);color:var(--soft);margin-top:22px}
 .go{display:flex;flex-wrap:wrap;gap:12px;margin-top:28px}
 .btn{display:inline-block;padding:11px 22px;border-radius:6px;text-decoration:none;font-weight:600;border:2px solid var(--ink);color:var(--ink)}
 .btn.main{background:var(--ink);color:var(--paper)}
@@ -65,6 +72,10 @@ figcaption{font-size:15px;color:var(--soft);margin-top:10px}
 .rule{border-top:1px solid var(--line)}
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px;margin-top:36px;align-items:start}
 .two img{aspect-ratio:16/10;object-fit:cover;object-position:top left;width:100%}
+table{border-collapse:collapse;width:100%;margin-top:30px}
+th,td{text-align:left;padding:13px 18px 13px 0;border-bottom:1px solid var(--line);vertical-align:top}
+thead th{font-size:18px}tbody th{font-weight:600;width:24%}td{color:var(--soft)}
+.scroll{overflow-x:auto}
 dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:26px 56px;margin:32px 0 0}
 dt{font-weight:650;font-size:18px}dd{margin:4px 0 0;color:var(--soft)}
 .install{background:var(--navy);color:#fff}
@@ -75,7 +86,8 @@ dt{font-weight:650;font-size:18px}dd{margin:4px 0 0;color:var(--soft)}
 pre{overflow-x:auto;background:rgb(255 255 255/.09);border-radius:6px;padding:12px 16px;margin:10px 0 0;font:15px/1.5 ui-monospace,Menlo,Consolas,monospace;color:#fff}
 footer{padding-block:34px;font-size:15.5px;color:var(--soft)}
 footer .wrap{display:flex;flex-wrap:wrap;gap:8px 28px}
-@media(max-width:860px){.hero,.pair,.pair.flip,.two,dl{grid-template-columns:minmax(0,1fr)}.pair.flip>div{order:0}.note{max-width:340px}}
+@media(max-width:860px){.pair,.pair.flip,.two,dl{grid-template-columns:minmax(0,1fr)}.pair.flip>div{order:0}}
+@media(max-width:600px){table{font-size:15px;line-height:1.45}th,td{padding-right:12px}thead th{font-size:15px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
 </style>
 </head>
@@ -85,16 +97,15 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:8px 28px}
     <a class="home" href="./"><img src="logo.svg" alt="" width="34" height="34">WriTeX</a>
     <a href="#review">Review</a>
     <a href="#live">Live Sessions</a>
-    <a href="book/index.html">Book</a>
+    <a href="guide/">User Guide</a>
     <a href="https://github.com/kartik0trivedi/WriTeX">GitHub</a>
   </nav>
   <div class="hero">
     <div>
-      <h1 aria-label="Write LaTeX like a document">Write LaTeX <del>like code</del> <ins>like a document</ins></h1>
-      <p class="lead">WriTeX shows your LaTeX or Typst file as a page you can type on, inside VS Code or VSCodium. It is free and open source, and your file stays a plain text file on your computer.</p>
-      <div class="go"><a class="btn main" href="#install">Install WriTeX</a><a class="btn" href="book/index.html">Read the book</a></div>
+      <h1>Write LaTeX <span class="cut" aria-hidden="true"></span> <ins>like a document</ins></h1>
+      <p class="lead">WriTeX is a free visual editor for LaTeX and Typst that runs in VS Code and VSCodium. You type on the page, and your file stays plain text on your own computer.</p>
+      <div class="go"><a class="btn main" href="#install">Install WriTeX</a><a class="btn" href="guide/">Read the User Guide</a></div>
     </div>
-    <aside class="note" aria-label="Example of a margin comment"><b><i aria-hidden="true">TO</i>Tomas Okoro</b>Let’s say what people will see on the screen.</aside>
   </div>
 </header>
 
@@ -104,66 +115,84 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:8px 28px}
     <div class="seg" role="group" aria-label="Choose a view"><button type="button" id="show-page" aria-pressed="true">Page</button><button type="button" id="show-source" aria-pressed="false">Source</button></div>
     <p>The same file, seen two ways. You can switch at any time.</p>
   </div>
-  <img id="view-page" src="book/img/page.webp" width="2000" height="1250" alt="A paper in WriTeX's page view, with a drawn equation, a tracked change, and a comment in the margin">
-  <img id="view-source" class="src" src="book/img/source.webp" width="2000" height="1571" alt="The same paper as LaTeX source" loading="lazy" hidden>
+  <picture id="view-page"><source media="(max-width:600px)" srcset="phone.webp" width="1100" height="1000"><img src="guide/img/page.webp" width="2000" height="1250" fetchpriority="high" alt="A paper in WriTeX's page view, with a drawn equation, a tracked change, and a comment in the margin"></picture>
+  <img id="view-source" class="src" src="guide/img/source.webp" width="2000" height="1571" alt="The same paper as LaTeX source" loading="lazy" hidden>
 </div></div>
 
 <section id="review"><div class="wrap pair">
-  <div><h2>Review the way you do in Word</h2>
-    <p>Leave comments in the margin. Turn on Suggest to track your edits, and let your co-author accept or reject each one.</p>
-    <p>In LaTeX, these are saved with the standard <code>changes</code> package. Co-authors who use another editor can still see them. <a href="book/review.html">How reviewing works</a></p></div>
-  <figure><img src="book/img/suggestion.webp" width="2000" height="885" loading="lazy" alt="A suggested edit with Accept and Reject buttons above it"></figure>
+  <div><h2>Track changes and comment in LaTeX</h2>
+    <p>Review as you would in Word. Leave comments in the margin. Turn on Suggest to track your edits, and let your co-author accept or reject each one.</p>
+    <p>In LaTeX, these are saved with the standard <code>changes</code> package. Co-authors who use another editor can still see them. <a href="guide/review.html">Comments and tracked changes</a></p></div>
+  <figure><img src="guide/img/suggestion.webp" width="2000" height="885" loading="lazy" alt="A suggested edit with Accept and Reject buttons above it"></figure>
 </div></section>
 
 <section class="rule"><div class="wrap pair flip">
-  <div><h2>Equations and tables you can read</h2>
-    <p>Math is drawn as you write, even offline. Click a table cell to change it. Paste an image to add a figure.</p>
-    <p><a href="book/math-tables-figures.html">Math, tables, and figures</a></p></div>
-  <figure><img src="book/img/math.webp" width="2000" height="1250" loading="lazy" alt="An equation and an editable table on the page"></figure>
+  <div><h2>See equations and tables as you write</h2>
+    <p>Math works offline. Click a table cell to change it. Paste an image to add a figure.</p>
+    <p><a href="guide/math-tables-figures.html">Math, tables, and figures</a></p></div>
+  <figure><img src="guide/img/math.webp" width="2000" height="1250" loading="lazy" alt="An equation and an editable table on the page"></figure>
 </div></section>
 
 <section id="live" class="rule"><div class="wrap">
-  <h2>Write together, from your own computer</h2>
-  <p>Start a Live Session and send the link. With a public link, co-authors can join in a web browser, with nothing to install. You approve each person, and everything they see or type is end-to-end encrypted. There is no account and no server holding your draft.</p>
+  <h2>Edit LaTeX together in real time</h2>
+  <p>Start a Live Session and send the link. With a public link, co-authors can join in a web browser, with nothing to install. You approve each person, and everything they see or type is end-to-end encrypted. There is no account and no server holding your draft. <a href="guide/live-sessions.html">How Live Sessions work</a></p>
   <div class="two">
-    <figure><img src="book/img/host.webp" width="2000" height="885" loading="lazy" alt="The host's page, with the guest's named cursor in the text"><figcaption>The host sees where Tomas is typing.</figcaption></figure>
-    <figure><img src="book/img/guest.webp" width="2000" height="1250" loading="lazy" alt="The guest's view of the same page in a web browser"><figcaption>Tomas has the same page in a browser.</figcaption></figure>
+    <figure><img src="guide/img/host.webp" width="2000" height="885" loading="lazy" alt="The host's page, with the guest's named cursor in the text"><figcaption>The host sees where the guest is typing.</figcaption></figure>
+    <figure><img src="guide/img/guest.webp" width="2000" height="1250" loading="lazy" alt="The guest's view of the same page in a web browser"><figcaption>The guest edits the same page in a web browser.</figcaption></figure>
   </div>
 </div></section>
 
 <section class="rule"><div class="wrap pair">
-  <div><h2>Typst works too</h2>
+  <div><h2>A visual editor for Typst, too</h2>
     <p>Open a <code>.typ</code> file and you get the same page, toolbar, comments, and Live Sessions.</p>
-    <p><a href="book/typst.html">Using WriTeX with Typst</a></p></div>
-  <figure><img src="book/img/typst.webp" width="2000" height="1250" loading="lazy" alt="Typst notes open in WriTeX"></figure>
+    <p><a href="guide/typst.html">Using WriTeX with Typst</a></p></div>
+  <figure><img src="guide/img/typst.webp" width="2000" height="1250" loading="lazy" alt="Typst notes open in WriTeX"></figure>
 </div></section>
 
-<section class="rule"><div class="wrap">
-  <h2>Before you switch</h2>
+<section id="compare" class="rule"><div class="wrap">
+  <h2>WriTeX or Overleaf?</h2>
+  <p>Both let you edit LaTeX visually and work with others. The main difference is where your document lives.</p>
+  <div class="scroll"><table>
+    <thead><tr><td></td><th scope="col">WriTeX</th><th scope="col">Overleaf</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Your files</th><td>On your computer</td><td>On Overleaf’s servers</td></tr>
+      <tr><th scope="row">Working offline</th><td>Yes</td><td>No, it runs in the browser</td></tr>
+      <tr><th scope="row">Building the PDF</th><td>With LaTeX on your computer, no time limit</td><td>On their servers, nothing to install</td></tr>
+      <tr><th scope="row">Editing together</th><td>While the host’s computer is on</td><td>At any time</td></tr>
+      <tr><th scope="row">Cost</th><td>Free and open source</td><td>Free and paid plans</td></tr>
+    </tbody>
+  </table></div>
+</div></section>
+
+<section id="questions" class="rule"><div class="wrap">
+  <h2>Common questions</h2>
   <dl>
-    <div><dt>You need LaTeX or Typst for PDFs</dt><dd>WriTeX builds PDFs with the version on your computer. That means no time limits, but you install it yourself.</dd></div>
-    <div><dt>Live Sessions need the host online</dt><dd>When the host's computer is off, use Git to keep working. WriTeX can show on the page <a href="book/git.html">what changed since a commit</a>.</dd></div>
-    <div><dt>Some commands appear as code</dt><dd>WriTeX does not know every LaTeX package. You can <a href="book/custom-commands.html">add a rule</a> and share it with your co-authors.</dd></div>
-    <div><dt>Nothing is collected</dt><dd>WriTeX has no telemetry. This website has no trackers or cookies either.</dd></div>
+    <div><dt>Do I need to know LaTeX?</dt><dd>Not to start. Headings, tables, equations, and page setup are in the toolbar. You can open the source whenever you need it.</dd></div>
+    <div><dt>Do I need to install LaTeX?</dt><dd>Only to make PDFs. TeX Live, MacTeX, and MiKTeX all work. For Typst, you install Typst instead.</dd></div>
+    <div><dt>Will it change my .tex file?</dt><dd>Only where you edit. WriTeX works on the file itself, so there is nothing to import or export.</dd></div>
+    <div><dt>Does it work with my LaTeX package?</dt><dd>WriTeX knows the common ones. A command it does not know appears as source, and you can <a href="guide/custom-commands.html">choose how to show it</a>.</dd></div>
+    <div><dt>Can I use Zotero?</dt><dd>Yes, with the Better BibTeX add-on. WriTeX inserts the citation and updates your .bib file. <a href="guide/citations.html">Citations with Zotero</a></dd></div>
+    <div><dt>Is my writing private?</dt><dd>Yes. WriTeX has no telemetry, and files leave your computer only when you share them in an encrypted Live Session.</dd></div>
   </dl>
 </div></section>
 
 <section id="install" class="install"><div class="wrap pair">
-  <div><h2>Install WriTeX</h2><p>It is free under the MIT licence.</p></div>
+  <div><h2>Install WriTeX</h2><p>Free and open source, for macOS, Windows, and Linux.</p></div>
   <ul>
-    <li><strong>VSCodium, Antigravity, and Cursor.</strong> Search for WriTeX in the Extensions panel, or run:<pre tabindex="0">codium --install-extension writex.writex</pre></li>
+    <li><strong>VSCodium, Antigravity, and Cursor.</strong> Search for WriTeX in the Extensions panel, get it from <a href="https://open-vsx.org/extension/writex/writex">Open VSX</a>, or run:<pre tabindex="0">codium --install-extension writex.writex</pre></li>
     <li><strong>VS Code.</strong> Download the <code>.vsix</code> file from <a href="https://github.com/kartik0trivedi/WriTeX/releases">GitHub Releases</a>. In the Extensions panel, choose “Install from VSIX…”.</li>
-    <li><strong>Open a document.</strong> Open any <code>.tex</code> or <code>.typ</code> file and press Cmd+Alt+E, or Ctrl+Alt+E on Windows and Linux. The book has <a href="book/first-document.html">the next steps</a>.</li>
+    <li><strong>Open a document.</strong> Open any <code>.tex</code> or <code>.typ</code> file and press Cmd+Alt+E, or Ctrl+Alt+E on Windows and Linux. <a href="guide/first-document.html">Create your first document</a></li>
   </ul>
 </div></section>
 </main>
 
 <footer><div class="wrap">
-  <span>Made by Kartik Trivedi</span>
+  <span>Made by <a href="https://kartiktrivedi.in/">Kartik Trivedi</a></span>
+  <a href="guide/">User Guide</a>
+  <a href="https://github.com/kartik0trivedi/WriTeX/releases">Release notes</a>
   <a href="https://github.com/kartik0trivedi/WriTeX/issues">Report a problem</a>
   <a href="https://doi.org/10.5281/zenodo.25459793">Cite WriTeX</a>
   <a href="https://github.com/kartik0trivedi/WriTeX/blob/main/LICENSE">MIT licence</a>
-  <span>The paper in the screenshots is a made-up sample.</span>
 </div></footer>
 <script>
 {

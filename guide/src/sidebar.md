@@ -1,4 +1,4 @@
-# The sidebar
+# The WriTeX sidebar
 
 Click the **{W}** icon at the left edge of the window.
 

@@ -1,4 +1,4 @@
-# Comments and suggested edits
+# Comments and tracked changes
 
 ## Comments
 
@@ -13,12 +13,6 @@ To decide on a suggestion, hover over it:
 ![A suggestion with Accept and Reject buttons](img/suggestion.webp)
 
 The arrows go to the next and previous suggestion. The sidebar's **Review** section lists them all, with **Accept all** and **Reject all**.
-
-<div class="next-release">
-
-**In the next release** (after 0.6.5): decide from the keyboard with `Cmd+Alt+Enter` (accept) and `Cmd+Alt+Backspace` (reject), move with `Cmd+Alt+.` and `Cmd+Alt+,`, or select a passage to accept or reject everything in it.
-
-</div>
 
 ## Read without the marks
 

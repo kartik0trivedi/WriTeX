@@ -11,7 +11,7 @@ src/**
 scripts/**
 test/**
 examples/**
-book/**
+guide/**
 website/**
 _site/**
 TODO.md

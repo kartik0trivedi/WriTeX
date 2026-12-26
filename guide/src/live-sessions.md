@@ -1,4 +1,4 @@
-# Live Sessions
+# Edit together in a Live Session
 
 In a Live Session, several people edit the same document at once. It runs from the host's computer, with no server or account.
 

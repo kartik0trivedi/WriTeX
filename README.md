@@ -21,11 +21,11 @@
 </p>
 
 <p align="center">
-  <a href="https://kartik0trivedi.github.io/WriTeX/">Website</a> · <a href="https://kartik0trivedi.github.io/WriTeX/book/">Read the book</a>
+  <a href="https://kartiktrivedi.in/WriTeX/">Website</a> · <a href="https://kartiktrivedi.in/WriTeX/guide/">User Guide</a>
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/kartik0trivedi/WriTeX/main/book/src/img/page.webp" alt="A LaTeX paper open in WriTeX, with a tracked change and a margin comment" width="900" />
+  <img src="https://raw.githubusercontent.com/kartik0trivedi/WriTeX/main/guide/src/img/page.webp" alt="A LaTeX paper open in WriTeX, with a tracked change and a margin comment" width="900" />
 </p>
 
 ## Why WriTeX

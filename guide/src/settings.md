@@ -6,7 +6,6 @@ Open Settings (`Cmd+,` or `Ctrl+,`) and search for "WriTeX".
 | --- | --- | --- |
 | `writex.fontFamily` | `serif` | Document canvas font family. Options: `serif`, `sans-serif`, `monospace`. |
 | `writex.pageMaxWidth` | `780` | Maximum width (px) of the centered writing column. |
-| `writex.pageZoom` | `100` | In the next release. Size of the page on screen, in percent. Scales text, equations, tables, and images together without changing the document or PDF. |
 | `writex.showLineNumbers` | `false` | Show line numbers in the visual editor. |
 | `writex.showToolbar` | `true` | Show the pinned top editing toolbar in the visual editor. |
 | `writex.assetsDirectory` | `assets` | Workspace-relative folder for pasted or dropped images. |

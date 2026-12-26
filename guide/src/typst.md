@@ -1,4 +1,4 @@
-# Typst documents
+# Edit Typst documents
 
 WriTeX opens `.typ` files in the same way as `.tex` files. The toolbar, comments, suggested edits, Zotero, Page Setup, and Live Sessions all work.
 

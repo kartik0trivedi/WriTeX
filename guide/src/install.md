@@ -1,4 +1,4 @@
-# Install
+# Install WriTeX
 
 ## 1. Add the extension
 

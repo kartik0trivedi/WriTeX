@@ -1,6 +1,6 @@
-# Introduction
+# WriTeX User Guide
 
-WriTeX is a free extension for VS Code, VSCodium, and similar editors. It shows a LaTeX or Typst file as a page you can type on, with headings, equations, tables, and margin comments in place.
+WriTeX is a free visual LaTeX and Typst editor. It is an extension for VS Code, VSCodium, and similar editors, and it shows a LaTeX or Typst file as a page you can type on, with headings, equations, tables, and margin comments in place.
 
 ![A LaTeX paper open in WriTeX, with a tracked change and a comment in the margin](img/page.webp)
 
@@ -20,5 +20,3 @@ The file underneath stays an ordinary `.tex` or `.typ` file. WriTeX does not con
 - It does not know every LaTeX package. A command it does not know is shown as source, and you can [add a rule for it](custom-commands.md).
 
 WriTeX collects no telemetry. Your files leave your computer only if you start a Live Session.
-
-> The screenshots in this book use a sample paper. Its authors, data, and references are made up.

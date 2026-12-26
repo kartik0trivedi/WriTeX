@@ -1,4 +1,4 @@
-# Your first document
+# Create your first document
 
 1. Create an empty file named `paper.tex` and open it.
 2. Press `Cmd+Alt+E` (`Ctrl+Alt+E` on Windows and Linux), or click the eye icon at the top right of the editor. The page view opens.

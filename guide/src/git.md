@@ -1,4 +1,4 @@
-# Compare with Git
+# Compare versions with Git
 
 If your project is in a Git repository, WriTeX can show on the page what changed since an earlier version.
 

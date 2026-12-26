@@ -1,4 +1,4 @@
-# The page and the toolbar
+# Write and format text
 
 ## Formatting text
 
@@ -32,15 +32,3 @@ The first button in the toolbar opens an outline. Click a heading to go to it.
 ## Layout markers
 
 Commands such as `\vspace`, `\centering`, and `\label` print nothing themselves, but they matter. WriTeX shows them as small coloured tags. Turn them on or off with the layout button in the toolbar, or by type in the sidebar.
-
-## Page zoom
-
-<div class="next-release">
-
-**In the next release** (after 0.6.5).
-
-</div>
-
-Use **− 100% +** in the bottom bar to make the whole page larger or smaller, from 50% to 200%. This changes only what you see, not the font size in the document or the PDF.
-
-![The page at 200 percent](img/zoom.webp)

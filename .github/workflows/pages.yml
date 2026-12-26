@@ -4,12 +4,11 @@ on:
   push:
     branches: [main]
     paths:
-      - 'book/**'
+      - 'guide/**'
       - 'website/**'
       - 'docs/**'
-      - 'CHANGELOG.md'
-      - 'CONTRIBUTING.md'
       - 'scripts/build-site.sh'
+      - 'scripts/site-meta.mjs'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 

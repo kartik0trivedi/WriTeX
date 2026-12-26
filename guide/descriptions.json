@@ -1,0 +1,18 @@
+{
+  "introduction": "Learn to write, review, and co-author LaTeX and Typst documents in WriTeX, a free visual editor for VS Code and VSCodium.",
+  "install": "Install WriTeX in VSCodium, VS Code, Cursor, or Antigravity, and set up LaTeX or Typst to build PDFs.",
+  "first-document": "Create a LaTeX or Typst document in WriTeX from a template, switch between page and source, and build a PDF.",
+  "writing": "Format LaTeX without typing commands: headings, bold, italic, lists, the outline, and layout markers in WriTeX.",
+  "math-tables-figures": "Write LaTeX equations, edit tables cell by cell, and add figures by pasting an image in WriTeX.",
+  "citations": "Insert Zotero citations and cross-references in LaTeX and Typst, and find references missing from your .bib file.",
+  "page-setup-pdf": "Change LaTeX margins, paper size, and spacing from a menu, then build and view the PDF in VS Code or VSCodium.",
+  "typst": "Edit Typst files visually in VS Code or VSCodium, with comments, tracked changes, tables, math, and Zotero.",
+  "review": "Add margin comments and track changes in LaTeX with the changes package. Accept or reject edits on the page.",
+  "git": "See what changed in a LaTeX or Typst document since a Git commit or branch, shown on the page.",
+  "live-sessions": "Edit a LaTeX or Typst document with co-authors in real time, end-to-end encrypted, without a server or account.",
+  "custom-commands": "Tell WriTeX how to display custom LaTeX commands, macros, and environments with a small JSON file.",
+  "sidebar": "What each section of the WriTeX sidebar does: Collaborate, Project, Commands, Review, Layout, and Edit.",
+  "shortcuts": "Keyboard shortcuts for WriTeX on macOS, Windows, and Linux.",
+  "settings": "Every WriTeX setting, its default value, and what it does.",
+  "troubleshooting": "Fix common WriTeX problems: raw LaTeX on the page, PDFs that do not build, Zotero, and Live Sessions."
+}
