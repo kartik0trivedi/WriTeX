@@ -124,6 +124,7 @@ describe('LiveSessionServer & LiveSessionClient (WebSocket + Yjs)', () => {
 
     await server.start()
     const joinCode = server.getJoinCode()
+    expect(joinCode).toMatch(/^http:\/\/127\.0\.0\.1:\d+#/) // opens in a browser on this computer
     const parsed = parseJoinCode(joinCode)
     expect(parsed).not.toBeNull()
 

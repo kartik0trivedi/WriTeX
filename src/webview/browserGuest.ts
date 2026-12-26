@@ -631,6 +631,15 @@ window.addEventListener('DOMContentLoaded', () => {
     return
   }
 
+  // Browsers offer crypto.subtle only on https:// pages and on this computer
+  if (!window.isSecureContext || !crypto.subtle) {
+    statusEl.textContent =
+      'This link starts with http://, and browsers allow encryption only on https:// pages. Ask the host to start the session with Tailscale Funnel or Cloudflare Quick Tunnel, or join from VS Code with WriTeX.'
+    statusEl.classList.add('err')
+    submitBtn.disabled = true
+    return
+  }
+
   form.addEventListener('submit', (event) => {
     event.preventDefault()
     const displayName = nameInput.value.trim()

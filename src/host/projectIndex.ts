@@ -12,6 +12,7 @@ import {
   includePath,
   usesBiblatex,
 } from '../shared/project'
+import { extractTypstBibResources, extractTypstCiteKeys } from '../shared/typstIndex'
 import type { SidebarProject, SidebarProjectNode } from '../shared/sidebarMessages'
 
 const MAX_DEPTH = 8
@@ -126,6 +127,7 @@ export interface ProjectData {
 export async function collectProject(currentPath: string, rootUri: vscode.Uri): Promise<ProjectData> {
   const root = rootUri.fsPath
   const rootDir = path.dirname(root)
+  const typst = root.toLowerCase().endsWith('.typ')
   const texFiles: string[] = []
   const seen = new Set<string>()
   let biblatex = false
@@ -153,8 +155,8 @@ export async function collectProject(currentPath: string, rootUri: vscode.Uri): 
     }
     texFiles.push(filePath)
     if (usesBiblatex(text)) biblatex = true
-    bibNames.push(...extractBibResources(text))
-    for (const c of extractCiteKeys(text)) cites.push({ key: c.key, file: filePath, line: c.line, from: c.from })
+    bibNames.push(...(typst ? extractTypstBibResources(text) : extractBibResources(text)))
+    for (const c of typst ? extractTypstCiteKeys(text) : extractCiteKeys(text)) cites.push({ key: c.key, file: filePath, line: c.line, from: c.from })
 
     const scan = scanLayout(text)
     node.sections = scan.sections.map((s) => ({ title: s.title, level: s.level, from: s.from, line: s.line }))
@@ -192,7 +194,10 @@ export async function collectProject(currentPath: string, rootUri: vscode.Uri): 
   const uniqueKeys = new Set(cites.map((c) => c.key))
   const unresolved: SidebarProject['citations']['unresolved'] = []
   const reported = new Set<string>()
-  for (const c of cites) {
+  // A Typst chapter often has its bibliography in another file, and .yml bibliographies are not read,
+  // so in those cases nothing can be reported as missing
+  const checkable = typst && !(bibFiles.length > 0 && bibFiles.every((b) => b.path.endsWith('.bib'))) ? [] : cites
+  for (const c of checkable) {
     if (knownKeys.has(c.key) || reported.has(c.key)) continue
     reported.add(c.key)
     unresolved.push({ key: c.key, file: c.file, fileLabel: label(c.file), line: c.line, from: c.from })

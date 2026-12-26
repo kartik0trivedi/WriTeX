@@ -16,6 +16,14 @@ All notable changes to **WriTeX** are documented in this file.
 - **Sidebar buttons that seemed to do nothing:** **Review** (commands not understood) and **Inspect preamble** open their details in the **Edit** section at the bottom of the sidebar, and now scroll to it.
 - **Rule pack options that did nothing:** `hasRule`, the `structured` role with `argRoles`, and the environment roles `quote`, `verbatim`, `abstract`, and `hide-tags` now work for LaTeX.
 - **Incomplete rule packs:** A rule without `requiredArgs`, or with a mistake in it, no longer affects the rest of the page.
+- **Labelled equations:** An equation that contains `\label` is drawn normally instead of in a red error box.
+- **Non-breaking spaces:** `~` shows as a space on the page, for example in `Table~\ref{…}`. Move the cursor to it to see it.
+- **`\bibliography` and `\printbibliography`:** Shown as a **References** divider instead of raw code.
+- **Commands wrongly listed as not understood:** Table rules such as `\toprule` and lengths such as `\textwidth` no longer appear in the sidebar's list.
+- **Typst citations:** The sidebar now counts `@key` citations and finds the files in `#bibliography(…)`. A full stop after a citation is no longer drawn inside its badge.
+- **Floating toolbar:** Stays with the selected text when the page scrolls or the outline opens.
+- **Joining from a browser over Wi-Fi or Tailscale:** Browsers do not allow encryption on plain `http://` pages, so this could not work, and nothing said why. The join page now explains it and asks for an `https://` link. Links for **This computer only** now open directly in a browser.
+- **Live Session menu:** No longer says that network sessions are unencrypted. They are always end-to-end encrypted.
 
 ## [0.6.5] - 2026-12-24
 

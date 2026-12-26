@@ -714,6 +714,10 @@ export function floatingToolbarExtension(): Extension {
       private readonly acceptBtn: HTMLButtonElement
       private readonly rejectBtn: HTMLButtonElement
       private readonly onDocMouseDown: (e: MouseEvent) => void
+      private readonly onShellMove = () => this.scheduleReposition()
+      private shell: HTMLElement | null = null
+      private shellResize?: ResizeObserver
+      private destroyed = false
 
       constructor(private readonly view: EditorView) {
         this.dom = document.createElement('div')
@@ -986,6 +990,8 @@ export function floatingToolbarExtension(): Extension {
         }
         document.addEventListener('mousedown', this.onDocMouseDown)
         document.body.appendChild(this.dom)
+        // The editor is attached to the page only after its plugins are created
+        requestAnimationFrame(() => this.followShell())
       }
 
       private syncActiveStates(): void {
@@ -1056,6 +1062,16 @@ export function floatingToolbarExtension(): Extension {
         }
       }
 
+      /** Follows the selection when the page scrolls or a side panel (outline) opens. */
+      private followShell() {
+        if (this.destroyed) return
+        this.shell = this.view.dom.closest<HTMLElement>('.writex-shell')
+        if (!this.shell) return
+        this.shell.addEventListener('scroll', this.onShellMove, { passive: true })
+        this.shellResize = new ResizeObserver(this.onShellMove)
+        this.shellResize.observe(this.shell)
+      }
+
       private hideToolbar() {
         this.dom.classList.remove('wx-visible')
         for (const menu of this.openMenus) {
@@ -1103,6 +1119,9 @@ export function floatingToolbarExtension(): Extension {
       }
 
       destroy() {
+        this.destroyed = true
+        this.shellResize?.disconnect()
+        this.shell?.removeEventListener('scroll', this.onShellMove)
         document.removeEventListener('mousedown', this.onDocMouseDown)
         this.dom.remove()
       }

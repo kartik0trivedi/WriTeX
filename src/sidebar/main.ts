@@ -274,6 +274,9 @@ function renderBibControl(scan: LayoutScan | undefined): HTMLElement {
   if (bib.biblatex) {
     return h('span', { class: 'wx-dim', title: 'With biblatex the style is a package option (style=…)' }, 'set in biblatex')
   }
+  if (isTypstDoc() && project?.bibFiles.length) {
+    return h('span', { class: 'wx-dim', title: 'In Typst the style is an option: #bibliography("…", style: "…")' }, 'set in #bibliography')
+  }
   if (bib.value === undefined && bib.insertAt === undefined) {
     return h(
       'span',

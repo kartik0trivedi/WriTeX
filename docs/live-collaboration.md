@@ -9,6 +9,8 @@ During a Live Session, the **Host's** local files remain the source of truth, an
 
 ---
 
+<!-- ANCHOR: guide -->
+
 ## Starting a Session (Host)
 
 1. Open your `.tex` file in the WriTeX visual editor.
@@ -32,7 +34,9 @@ Click **Stop Session** at any time to disconnect all guests, close any tunnel, a
 Co-authors can join in two ways:
 
 ### In a Web Browser (zero install)
-1. Open the `https://...#<token>` link (or `http://...#<token>` on Tailscale / local Wi-Fi) in Chrome, Safari, or Firefox.
+The Host must choose **Tailscale Funnel** or **Cloudflare Quick Tunnel**. Browsers allow encryption only on `https://` pages, so browser guests cannot join over the plain Tailscale or Wi-Fi options.
+
+1. Open the `https://...#<token>` link in Chrome, Safari, or Firefox.
 2. Enter your display name and click **Request to Join**.
 3. Once the Host admits you, you get the full WriTeX visual editor — including Word-style margin comments, colored collaborator cursors, `\cite`/`\ref` autocomplete, custom project grammar rules, a collapsible **Files** sidebar (in Folder mode), and a read-only **PDF** button to view the Host's compiled PDF.
 
@@ -49,11 +53,11 @@ All five options use the same end-to-end encryption and require Host approval.
 
 | Option | Who can connect | Notes |
 | --- | --- | --- |
-| **This computer only (`127.0.0.1`)** | Only your own machine | Best for local testing, or pairing with your own SSH / ngrok tunnel. |
-| **Tailscale (`100.x.y.z`)** | Co-authors on your Tailscale network | Auto-detected when Tailscale is running. Binds only to your Tailscale interface (zero Wi-Fi exposure). |
-| **Local Wi-Fi / LAN** | Co-authors on the same Wi-Fi or office network | Direct peer-to-peer connection on your local network. |
-| **Tailscale Funnel** | Anyone with the link (public HTTPS) | Exposes `127.0.0.1` via your `*.ts.net` URL. Guests need no Tailscale; TLS terminates on your Mac. |
-| **Cloudflare Quick Tunnel** | Anyone with the link (public HTTPS) | Creates a temporary `*.trycloudflare.com` URL via `cloudflared`. No account required. |
+| **This computer only (`127.0.0.1`)** | Only your own machine | Best for local testing, or pairing with your own SSH / ngrok tunnel. Works in a browser on the same machine. |
+| **Tailscale (`100.x.y.z`)** | Co-authors on your Tailscale network | Auto-detected when Tailscale is running. Binds only to your Tailscale interface (zero Wi-Fi exposure). Guests join from VS Code. |
+| **Local Wi-Fi / LAN** | Co-authors on the same Wi-Fi or office network | Direct peer-to-peer connection on your local network. Guests join from VS Code. |
+| **Tailscale Funnel** | Anyone with the link (public HTTPS) | Exposes `127.0.0.1` via your `*.ts.net` URL. Works in a browser. Guests need no Tailscale; TLS terminates on your Mac. |
+| **Cloudflare Quick Tunnel** | Anyone with the link (public HTTPS) | Creates a temporary `*.trycloudflare.com` URL via `cloudflared`. Works in a browser. No account required. |
 
 ---
 
@@ -80,3 +84,5 @@ When you share a **Folder**, WriTeX applies a strict file allowlist so private n
 
 - WriTeX remembers known co-authors in `.writex/collaborators.json` inside your project folder and assigns collision-free `changes`-package author IDs (for example, `KT`, `CA`) so comments and tracked edits stay cleanly attributed in LaTeX.
 - When the Host stops a session, WriTeX summarizes each collaborator's edits and offers a one-click **Copy Co-authored-by** button so you can paste standard `Co-authored-by: Name <email>` trailers straight into your Git commit message.
+
+<!-- ANCHOR_END: guide -->

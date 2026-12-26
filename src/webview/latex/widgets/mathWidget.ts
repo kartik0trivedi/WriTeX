@@ -4,6 +4,11 @@ import katex from 'katex'
 const MAX_CACHE_SIZE = 400
 const htmlCache = new Map<string, { html: string; isError: boolean }>()
 
+/** KaTeX has no `\label`; it prints nothing in LaTeX, so it is left out of the preview. */
+export function stripMathLabels(tex: string): string {
+  return tex.replace(/\\label\s*\{[^{}]*\}/g, '')
+}
+
 function renderKatexCached(
   tex: string,
   displayMode: boolean,
@@ -20,7 +25,7 @@ function renderKatexCached(
   }
 
   let result: { html: string; isError: boolean }
-  const trimmed = tex.trim()
+  const trimmed = stripMathLabels(tex).trim()
   if (!trimmed) {
     result = { html: '<span class="wx-math-empty">∅</span>', isError: false }
   } else {

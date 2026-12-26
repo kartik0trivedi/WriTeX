@@ -54,6 +54,44 @@ export function extractTypstIncludes(content: string): string[] {
   return out
 }
 
+/** Blanks out comments, raw text and strings, keeping every offset. */
+function maskTypstNonProse(text: string): string {
+  return text.replace(
+    /```[\s\S]*?```|`[^`\n]*`|"(?:\\.|[^"\\\n])*"|\/\*[\s\S]*?\*\/|(?<!:)\/\/[^\n]*/g,
+    (m) => m.replace(/[^\n]/g, ' ')
+  )
+}
+
+/** `.bib` / `.yml` files named by `#bibliography("a.bib")` or `#bibliography(("a.bib", "b.yml"))`. */
+export function extractTypstBibResources(text: string): string[] {
+  const masked = maskTypstNonProse(text)
+  const out: string[] = []
+  const re = /#bibliography\s*\(/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(masked)) !== null) {
+    const args = /^\s*(?:\(([^)]*)\)|("[^"\n]*"))/.exec(text.slice(m.index + m[0].length))
+    if (!args) continue
+    for (const name of (args[1] ?? args[2]).matchAll(/"([^"\n]+)"/g)) out.push(name[1])
+  }
+  return out
+}
+
+/** Citations written as `@key` or `#cite(<key>)`. References to labels in the same text are left out. */
+export function extractTypstCiteKeys(text: string): Array<{ key: string; from: number; line: number }> {
+  const masked = maskTypstNonProse(text)
+  const labels = new Set(extractTypstLabels(masked.replace(/#cite\s*\(\s*<[^>]*>/g, ''), '').map((l) => l.key))
+  const out: Array<{ key: string; from: number; line: number }> = []
+  const re = /(?<![\w.\\])@([A-Za-z_][\w:.-]*)|#cite\s*\(\s*<([^>\s]+)>/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(masked)) !== null) {
+    const key = m[2] ?? m[1].replace(/[.:-]+$/, '')
+    // `@fig:plot` style names are labels, possibly defined in another file
+    if (labels.has(key) || (!m[2] && key.includes(':'))) continue
+    out.push({ key, from: m.index, line: masked.slice(0, m.index).split('\n').length })
+  }
+  return out
+}
+
 const TYPST_FILE_READ_RE =
   /#?(?:read|image|include|import|csv|json|yaml|toml|xml|cbor|bibliography)\s*\(\s*"([^"\n]+)"/g
 

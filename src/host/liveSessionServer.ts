@@ -445,7 +445,9 @@ export class LiveSessionServer {
 
   getJoinCode(): string {
     const host = this.bindAddress === '0.0.0.0' ? getLanIpv4() : this.bindAddress
-    return `writex-live://${host}:${this.port}#${this.token}`
+    // Browsers allow encryption on http:// pages only for this computer, so other addresses are for VS Code guests
+    const scheme = host === '127.0.0.1' ? 'http' : 'writex-live'
+    return `${scheme}://${host}:${this.port}#${this.token}`
   }
 
   getConnectedPeers(): ConnectedPeerInfo[] {

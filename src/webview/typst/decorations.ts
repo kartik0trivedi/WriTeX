@@ -456,9 +456,11 @@ function buildTypstDecorations(state: EditorState): DecorationSet {
       }
 
       if (name === 'Ref') {
-        const raw = doc.sliceString(from, to)
+        // Typst ends a reference before a trailing full stop or colon, as in "see @hale2019."
+        const raw = doc.sliceString(from, to).replace(/[.:]+$/, '')
+        const refTo = from + raw.length
         const key = raw.startsWith('@') ? raw.slice(1) : raw
-        const cursorOutside = !selectionTouches(state, from, to)
+        const cursorOutside = !selectionTouches(state, from, refTo)
         const citation = getCitationByKey(key)
         if (citation) {
           const display = formatCitationAuthorYear(citation)
@@ -467,14 +469,14 @@ function buildTypstDecorations(state: EditorState): DecorationSet {
             ranges.push(
               Decoration.replace({
                 widget: new InlineTextWidget(display, 'wx-badge-cite', from + 1, tooltip),
-              }).range(from, to)
+              }).range(from, refTo)
             )
           } else {
             ranges.push(
               Decoration.mark({
                 class: 'wx-badge-cite',
                 attributes: { title: tooltip },
-              }).range(from, to)
+              }).range(from, refTo)
             )
           }
           return false
@@ -487,12 +489,12 @@ function buildTypstDecorations(state: EditorState): DecorationSet {
             : `${label.file}:${label.line}`
           : undefined
         const innerFrom = raw.startsWith('@') ? from + 1 : from
-        if (innerFrom < to) {
+        if (innerFrom < refTo) {
           ranges.push(
             Decoration.mark({
               class: 'wx-badge-ref',
               attributes: tooltip ? { title: tooltip } : undefined,
-            }).range(innerFrom, to)
+            }).range(innerFrom, refTo)
           )
         }
         if (cursorOutside && innerFrom > from) {

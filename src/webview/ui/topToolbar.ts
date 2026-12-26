@@ -773,8 +773,8 @@ function createLiveSessionDropdown(
 
       if (currentState.lanMode) {
         const warn = document.createElement('div')
-        warn.className = 'wx-live-warn'
-        warn.textContent = 'LAN mode (unencrypted ws://)'
+        warn.className = 'wx-live-note'
+        warn.textContent = 'Reachable on your network · end-to-end encrypted'
         menu.appendChild(warn)
       }
 

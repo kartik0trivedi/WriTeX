@@ -452,7 +452,8 @@ export class WritexSidebarProvider implements vscode.WebviewViewProvider, vscode
 
     const { text, found, missing } = await exportEntries(needed, project.biblatex)
 
-    let target = project.bibFiles.find((b) => b.exists)?.path ?? project.bibFiles[0]?.path
+    const bibtex = project.bibFiles.filter((b) => !/\.ya?ml$/i.test(b.path))
+    let target = bibtex.find((b) => b.exists)?.path ?? bibtex[0]?.path
     let addedCommand: string | undefined
     if (!target) {
       target = path.join(path.dirname(project.root), 'references.bib')

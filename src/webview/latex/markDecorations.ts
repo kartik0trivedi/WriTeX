@@ -1,6 +1,7 @@
 import { syntaxTree } from '@codemirror/language'
 import type { EditorSelection, EditorState, Range } from '@codemirror/state'
 import { Decoration } from '@codemirror/view'
+import type { SyntaxNode } from '@lezer/common'
 import { layoutCategoryOfCommand, type MarkerState } from '../../shared/layout'
 import { includePath } from '../../shared/project'
 import { REVIEW_COMMANDS, groupCommentThreads, scanReviewMarks } from '../../shared/review'
@@ -126,6 +127,20 @@ const ESCAPED_SYMBOLS: Record<string, string> = {
   '\\_': '_',
 }
 
+const LITERAL_ARG_COMMANDS = /^\\(?:url|nolinkurl|path|href|includegraphics|input|include|lstinline)\*?$/
+
+/** True when `~` in this text node is an ordinary character instead of a space. */
+function isLiteralTilde(docText: string, node: SyntaxNode): boolean {
+  const group = node.parent?.name === 'BraceGroup' ? node.parent : null
+  let before = group?.prevSibling
+  while (before && (before.name === 'BracketGroup' || before.name === 'BraceGroup')) before = before.prevSibling
+  if (before?.name === 'CommandName' && LITERAL_ARG_COMMANDS.test(docText.slice(before.from, before.to))) return true
+  return ['verbatim', 'lstlisting', 'minted'].some(
+    (env) =>
+      docText.lastIndexOf(`\\begin{${env}`, node.from) > docText.lastIndexOf(`\\end{${env}`, node.from)
+  )
+}
+
 /**
  * Collects mark decorations and inline syntax-hiding decorations for the visible
  * document ranges (cursor-aware: reveals raw LaTeX when cursor enters a command).
@@ -213,6 +228,23 @@ export function collectInlineMarkAndHideDecorations(
               Decoration.replace({
                 widget: new InlineTextWidget(glyph, 'wx-escaped-char', ref.from),
               }).range(ref.from, ref.to)
+            )
+          }
+          return false
+        }
+
+        // Non-breaking space (~), except where it is literal (URLs, file paths, verbatim text)
+        if (ref.name === 'Text') {
+          const raw = docText.slice(ref.from, ref.to)
+          if (!raw.includes('~') || isLiteralTilde(docText, ref.node)) return false
+          const start = Math.max(ref.from, scanFrom)
+          const end = Math.min(ref.to, vis.to)
+          for (let at = docText.indexOf('~', start); at !== -1 && at < end; at = docText.indexOf('~', at + 1)) {
+            if (selectionIntersects(selection, at, at + 1)) continue
+            ranges.push(
+              Decoration.replace({
+                widget: new InlineTextWidget('\u00a0', 'wx-escaped-char', at, 'Non-breaking space (~)'),
+              }).range(at, at + 1)
             )
           }
           return false
@@ -427,6 +459,10 @@ export function collectInlineMarkAndHideDecorations(
   return ranges
 }
 
+/** Lengths used inside options such as `width=0.8\textwidth`; they never print anything. */
+const LENGTH_COMMANDS =
+  /^\\(?:textwidth|linewidth|columnwidth|textheight|paperwidth|paperheight|baselineskip|parindent|parskip|tabcolsep)$/
+
 /** Commands rendered by the block/widget layer (widgetDecorations.ts) rather than here. */
 const WIDGET_HANDLED_COMMANDS = new Set([
   '\\begin',
@@ -436,6 +472,17 @@ const WIDGET_HANDLED_COMMANDS = new Set([
   '\\abstract',
   '\\footnote',
   '\\maketitle',
+  '\\bibliography',
+  '\\printbibliography',
+  '\\toprule',
+  '\\midrule',
+  '\\bottomrule',
+  '\\cmidrule',
+  '\\hline',
+  '\\cline',
+  '\\addlinespace',
+  '\\hhline',
+  '\\multicolumn',
   '\\href',
   '\\documentclass',
   '\\usepackage',
@@ -460,6 +507,7 @@ export function isCommandUnderstood(
     cmd in ICON_COMMANDS ||
     HIDDEN_LAYOUT_COMMANDS.has(cmd) ||
     HIDDEN_ONE_ARG_COMMANDS.has(cmd) ||
+    LENGTH_COMMANDS.test(cmd) ||
     layoutCategoryOfCommand(cmd) !== undefined ||
     textMacros.has(cmd) ||
     cmd in styleRules.commands ||

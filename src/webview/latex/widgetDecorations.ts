@@ -247,6 +247,13 @@ function buildDocIndex(
         return
       }
 
+      if (cmd === '\\bibliography' || cmd === '\\printbibliography') {
+        const args = readCommandArgs(ref.node, docText, cmd === '\\bibliography' ? 1 : 0, 1)
+        if (cmd === '\\bibliography' && !args) return
+        blockItems.push({ kind: 'divider', from: ref.from, to: args?.to ?? ref.to, label: 'References' })
+        return
+      }
+
       if (cmd === '\\end') {
         const args = readCommandArgs(ref.node, docText, 1, 0)
         if (!args) return
