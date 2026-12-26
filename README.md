@@ -20,6 +20,14 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License" /></a>
 </p>
 
+<p align="center">
+  <a href="https://kartik0trivedi.github.io/WriTeX/">Website</a> · <a href="https://kartik0trivedi.github.io/WriTeX/book/">Read the book</a>
+</p>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/kartik0trivedi/WriTeX/main/book/src/img/page.webp" alt="A LaTeX paper open in WriTeX, with a tracked change and a margin comment" width="900" />
+</p>
+
 ## Why WriTeX
 
 It all started from my personal need.
@@ -96,7 +104,7 @@ code --install-extension writex-0.6.0.vsix
 
 1. Open any `.tex` or `.typ` file in VS Code or VSCodium.
 2. Click the **eye icon** in the editor title bar (or press `Cmd+Alt+E` / `Ctrl+Alt+E`) to open the WriTeX visual editor.
-3. If the file is empty, pick a starter template (Article, APA 7, Beamer, or Letter for LaTeX; Article, Report, Slides, or Letter for Typst) from the top strip.
+3. If the file is empty, pick a starter template (Article, APA 7, IEEE, ACM, Report, Homework, Resume, or Slides for LaTeX; Article, Paper, Report, Slides, or Letter for Typst) from the top strip.
 4. Click **PDF** in the toolbar (or press `Cmd+Alt+B` / `Ctrl+Alt+B`) to compile locally (`latexmk` / LaTeX Workshop for `.tex`, `typst compile` / Tinymist for `.typ`).
 
 Switch back to raw source at any time with the **Source** button or `Cmd+Alt+E` / `Ctrl+Alt+E`. Your `.tex` and `.typ` files stay 100% lossless.

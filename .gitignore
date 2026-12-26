@@ -1,6 +1,7 @@
 node_modules/
 dist/
 *.vsix
+_site/
 .DS_Store
 src/webview/latex/generated/
 

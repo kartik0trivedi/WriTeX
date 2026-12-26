@@ -1,0 +1,16 @@
+[book]
+title = "The WriTeX Book"
+description = "How to write, review, and co-author LaTeX and Typst documents in WriTeX."
+authors = ["Kartik Trivedi"]
+language = "en"
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "navy"
+git-repository-url = "https://github.com/kartik0trivedi/WriTeX"
+edit-url-template = "https://github.com/kartik0trivedi/WriTeX/edit/main/book/{path}"
+site-url = "/WriTeX/book/"
+additional-css = ["book.css"]
+
+[output.html.fold]
+enable = false

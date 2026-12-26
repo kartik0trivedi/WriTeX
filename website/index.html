@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WriTeX: a visual LaTeX and Typst editor for VS Code</title>
+<meta name="description" content="Write LaTeX and Typst on a page instead of in code. Free, open source, and local. Margin comments, suggested edits, and encrypted live co-writing in VS Code and VSCodium.">
+<link rel="canonical" href="https://kartik0trivedi.github.io/WriTeX/">
+<meta property="og:title" content="WriTeX">
+<meta property="og:description" content="Write LaTeX and Typst on a page instead of in code. Free, open source, and local.">
+<meta property="og:image" content="https://kartik0trivedi.github.io/WriTeX/book/img/page.webp">
+<meta property="og:url" content="https://kartik0trivedi.github.io/WriTeX/">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<style>
+@font-face{font-family:"CM";src:url(fonts/KaTeX_Main-Regular.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:"CM";src:url(fonts/KaTeX_Main-Bold.woff2) format("woff2");font-weight:700;font-display:swap}
+:root{color-scheme:light dark;
+  --paper:light-dark(#fff,#161c2c);--ink:light-dark(#1f2a44,#eef0f6);--soft:light-dark(#4d5875,#b4bcd2);
+  --navy:light-dark(#1f2a44,#0f1422);--line:light-dark(#d5d9e4,#36405b);
+  --add:light-dark(#356b1c,#9fd07f);--addbg:light-dark(#e8f3df,#233a1f);--del:light-dark(#b3261e,#ff9c93);--link:light-dark(#1f55b5,#9dc0ff)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+.wrap{max-width:1200px;margin-inline:auto;padding-inline:clamp(18px,4vw,40px)}
+a{color:var(--link);text-underline-offset:3px}
+:focus-visible{outline:3px solid #e8a75c;outline-offset:3px;border-radius:3px}
+img{max-width:100%;height:auto;display:block}
+h1,h2{font-family:"CM","Latin Modern Roman",Georgia,serif;font-weight:700;line-height:1.12;text-wrap:balance;margin:0}
+h2{font-size:clamp(28px,3.6vw,40px)}
+p{margin:0;max-width:62ch}
+nav{display:flex;flex-wrap:wrap;align-items:center;gap:6px 26px;padding-block:18px}
+nav a{color:var(--ink);text-decoration:none;padding-block:8px}
+nav a:hover{text-decoration:underline}
+nav .home{display:flex;align-items:center;gap:10px;font:700 23px "CM",Georgia,serif;margin-right:auto}
+.hero{padding-block:clamp(28px,5vw,64px) clamp(36px,5vw,60px);display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:24px 48px;align-items:center}
+h1{font-size:clamp(36px,5.9vw,68px)}
+h1 del{color:var(--del);text-decoration-thickness:.055em;font-weight:400}
+h1 del,h1 ins{white-space:nowrap}
+h1 ins{color:var(--add);background:var(--addbg);text-decoration-thickness:.045em;text-underline-offset:.13em}
+.lead{font-size:clamp(18px,1.7vw,21px);color:var(--soft);margin-top:22px}
+.note{border:1px solid var(--line);border-radius:8px;padding:16px 18px;font-size:15.5px;line-height:1.5;box-shadow:0 3px 12px rgb(31 42 68/.09)}
+.note b{display:flex;align-items:center;gap:9px;margin-bottom:6px}
+.note i{font-style:normal;font-size:12px;font-weight:700;background:#b4530f;color:#fff;border-radius:50%;width:28px;height:28px;display:grid;place-items:center}
+.go{display:flex;flex-wrap:wrap;gap:12px;margin-top:28px}
+.btn{display:inline-block;padding:11px 22px;border-radius:6px;text-decoration:none;font-weight:600;border:2px solid var(--ink);color:var(--ink)}
+.btn.main{background:var(--ink);color:var(--paper)}
+.btn:hover{text-decoration:underline}
+.stage{background:var(--navy);color:#fff;padding-block:26px clamp(36px,5vw,64px)}
+.switch{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;margin-bottom:18px}
+.seg{display:flex;border:1px solid #7f8ab0;border-radius:7px;padding:3px}
+.seg button{font:600 16px system-ui,sans-serif;color:#fff;background:none;border:0;border-radius:5px;padding:9px 20px;min-height:42px;cursor:pointer}
+.seg button[aria-pressed=true]{background:#e8a75c;color:#1f2a44}
+.stage p{color:#cfd5e6;font-size:16px}
+.stage img{border-radius:8px;width:100%}
+.stage .src{aspect-ratio:1440/900;object-fit:cover;object-position:top left;background:#fff}
+[hidden]{display:none!important}
+section{padding-block:clamp(48px,7vw,96px)}
+.pair{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,7fr);gap:28px 56px;align-items:center}
+.pair.flip{grid-template-columns:minmax(0,7fr) minmax(0,4fr)}
+.pair.flip>div{order:2}
+section p{margin-top:16px;color:var(--soft)}
+figure{margin:0}
+figure img{border:1px solid var(--line);border-radius:8px}
+figcaption{font-size:15px;color:var(--soft);margin-top:10px}
+.rule{border-top:1px solid var(--line)}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px;margin-top:36px;align-items:start}
+.two img{aspect-ratio:16/10;object-fit:cover;object-position:top left;width:100%}
+dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:26px 56px;margin:32px 0 0}
+dt{font-weight:650;font-size:18px}dd{margin:4px 0 0;color:var(--soft)}
+.install{background:var(--navy);color:#fff}
+.install p,.install li{color:#cfd5e6}.install a{color:#f3c48c}
+.install ul{margin:0;padding-left:1.2em;display:grid;gap:22px}
+.install li::marker{font-weight:700;color:#e8a75c}
+.install strong{color:#fff}
+pre{overflow-x:auto;background:rgb(255 255 255/.09);border-radius:6px;padding:12px 16px;margin:10px 0 0;font:15px/1.5 ui-monospace,Menlo,Consolas,monospace;color:#fff}
+footer{padding-block:34px;font-size:15.5px;color:var(--soft)}
+footer .wrap{display:flex;flex-wrap:wrap;gap:8px 28px}
+@media(max-width:860px){.hero,.pair,.pair.flip,.two,dl{grid-template-columns:minmax(0,1fr)}.pair.flip>div{order:0}.note{max-width:340px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="wrap">
+  <nav aria-label="Main">
+    <a class="home" href="./"><img src="logo.svg" alt="" width="34" height="34">WriTeX</a>
+    <a href="#review">Review</a>
+    <a href="#live">Live Sessions</a>
+    <a href="book/index.html">Book</a>
+    <a href="https://github.com/kartik0trivedi/WriTeX">GitHub</a>
+  </nav>
+  <div class="hero">
+    <div>
+      <h1 aria-label="Write LaTeX like a document">Write LaTeX <del>like code</del> <ins>like a document</ins></h1>
+      <p class="lead">WriTeX shows your LaTeX or Typst file as a page you can type on, inside VS Code or VSCodium. It is free and open source, and your file stays a plain text file on your computer.</p>
+      <div class="go"><a class="btn main" href="#install">Install WriTeX</a><a class="btn" href="book/index.html">Read the book</a></div>
+    </div>
+    <aside class="note" aria-label="Example of a margin comment"><b><i aria-hidden="true">TO</i>Tomas Okoro</b>Let’s say what people will see on the screen.</aside>
+  </div>
+</header>
+
+<main>
+<div class="stage"><div class="wrap">
+  <div class="switch">
+    <div class="seg" role="group" aria-label="Choose a view"><button type="button" id="show-page" aria-pressed="true">Page</button><button type="button" id="show-source" aria-pressed="false">Source</button></div>
+    <p>The same file, seen two ways. You can switch at any time.</p>
+  </div>
+  <img id="view-page" src="book/img/page.webp" width="2000" height="1250" alt="A paper in WriTeX's page view, with a drawn equation, a tracked change, and a comment in the margin">
+  <img id="view-source" class="src" src="book/img/source.webp" width="2000" height="1571" alt="The same paper as LaTeX source" loading="lazy" hidden>
+</div></div>
+
+<section id="review"><div class="wrap pair">
+  <div><h2>Review the way you do in Word</h2>
+    <p>Leave comments in the margin. Turn on Suggest to track your edits, and let your co-author accept or reject each one.</p>
+    <p>In LaTeX, these are saved with the standard <code>changes</code> package. Co-authors who use another editor can still see them. <a href="book/review.html">How reviewing works</a></p></div>
+  <figure><img src="book/img/suggestion.webp" width="2000" height="885" loading="lazy" alt="A suggested edit with Accept and Reject buttons above it"></figure>
+</div></section>
+
+<section class="rule"><div class="wrap pair flip">
+  <div><h2>Equations and tables you can read</h2>
+    <p>Math is drawn as you write, even offline. Click a table cell to change it. Paste an image to add a figure.</p>
+    <p><a href="book/math-tables-figures.html">Math, tables, and figures</a></p></div>
+  <figure><img src="book/img/math.webp" width="2000" height="1250" loading="lazy" alt="An equation and an editable table on the page"></figure>
+</div></section>
+
+<section id="live" class="rule"><div class="wrap">
+  <h2>Write together, from your own computer</h2>
+  <p>Start a Live Session and send the link. With a public link, co-authors can join in a web browser, with nothing to install. You approve each person, and everything they see or type is end-to-end encrypted. There is no account and no server holding your draft.</p>
+  <div class="two">
+    <figure><img src="book/img/host.webp" width="2000" height="885" loading="lazy" alt="The host's page, with the guest's named cursor in the text"><figcaption>The host sees where Tomas is typing.</figcaption></figure>
+    <figure><img src="book/img/guest.webp" width="2000" height="1250" loading="lazy" alt="The guest's view of the same page in a web browser"><figcaption>Tomas has the same page in a browser.</figcaption></figure>
+  </div>
+</div></section>
+
+<section class="rule"><div class="wrap pair">
+  <div><h2>Typst works too</h2>
+    <p>Open a <code>.typ</code> file and you get the same page, toolbar, comments, and Live Sessions.</p>
+    <p><a href="book/typst.html">Using WriTeX with Typst</a></p></div>
+  <figure><img src="book/img/typst.webp" width="2000" height="1250" loading="lazy" alt="Typst notes open in WriTeX"></figure>
+</div></section>
+
+<section class="rule"><div class="wrap">
+  <h2>Before you switch</h2>
+  <dl>
+    <div><dt>You need LaTeX or Typst for PDFs</dt><dd>WriTeX builds PDFs with the version on your computer. That means no time limits, but you install it yourself.</dd></div>
+    <div><dt>Live Sessions need the host online</dt><dd>When the host's computer is off, use Git to keep working. WriTeX can show on the page <a href="book/git.html">what changed since a commit</a>.</dd></div>
+    <div><dt>Some commands appear as code</dt><dd>WriTeX does not know every LaTeX package. You can <a href="book/custom-commands.html">add a rule</a> and share it with your co-authors.</dd></div>
+    <div><dt>Nothing is collected</dt><dd>WriTeX has no telemetry. This website has no trackers or cookies either.</dd></div>
+  </dl>
+</div></section>
+
+<section id="install" class="install"><div class="wrap pair">
+  <div><h2>Install WriTeX</h2><p>It is free under the MIT licence.</p></div>
+  <ul>
+    <li><strong>VSCodium, Antigravity, and Cursor.</strong> Search for WriTeX in the Extensions panel, or run:<pre tabindex="0">codium --install-extension writex.writex</pre></li>
+    <li><strong>VS Code.</strong> Download the <code>.vsix</code> file from <a href="https://github.com/kartik0trivedi/WriTeX/releases">GitHub Releases</a>. In the Extensions panel, choose “Install from VSIX…”.</li>
+    <li><strong>Open a document.</strong> Open any <code>.tex</code> or <code>.typ</code> file and press Cmd+Alt+E, or Ctrl+Alt+E on Windows and Linux. The book has <a href="book/first-document.html">the next steps</a>.</li>
+  </ul>
+</div></section>
+</main>
+
+<footer><div class="wrap">
+  <span>Made by Kartik Trivedi</span>
+  <a href="https://github.com/kartik0trivedi/WriTeX/issues">Report a problem</a>
+  <a href="https://doi.org/10.5281/zenodo.25459793">Cite WriTeX</a>
+  <a href="https://github.com/kartik0trivedi/WriTeX/blob/main/LICENSE">MIT licence</a>
+  <span>The paper in the screenshots is a made-up sample.</span>
+</div></footer>
+<script>
+{
+  const page = document.getElementById('show-page'), source = document.getElementById('show-source')
+  const show = (isSource) => {
+    page.setAttribute('aria-pressed', String(!isSource))
+    source.setAttribute('aria-pressed', String(isSource))
+    document.getElementById('view-page').hidden = isSource
+    document.getElementById('view-source').hidden = !isSource
+  }
+  page.addEventListener('click', () => show(false))
+  source.addEventListener('click', () => show(true))
+}
+</script>
+</body>
+</html>

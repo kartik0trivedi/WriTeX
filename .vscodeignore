@@ -11,6 +11,9 @@ src/**
 scripts/**
 test/**
 examples/**
+book/**
+website/**
+_site/**
 TODO.md
 *.code-workspace
 tsconfig.json
